@@ -510,3 +510,10 @@ html.nav-collapsed .foot-links span{display:none}
 .terms-check{display:flex;gap:10px;align-items:flex-start;text-align:right;font-size:14px;line-height:1.6;margin:6px 0 14px;cursor:pointer}
 .terms-check input{width:20px;height:20px;margin-top:3px;flex-shrink:0;accent-color:var(--brand)}
 .terms-check a{color:var(--brand-2)}
+/* מה חדש */
+.whatsnew{display:flex;flex-direction:column;gap:16px}
+.whatsnew section{display:flex;flex-direction:column;gap:8px}
+.whatsnew ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.whatsnew li{display:flex;gap:10px;align-items:flex-start;line-height:1.5}
+.whatsnew li svg{flex:none;color:var(--brand-2);margin-top:2px}
+.whatsnew section+section{border-top:1px dashed var(--line);padding-top:14px}

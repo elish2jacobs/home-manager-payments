@@ -10,7 +10,17 @@
   var FOLDER_MIME = 'application/vnd.google-apps.folder';
   var SHEET_MIME = 'application/vnd.google-apps.spreadsheet';
   var SCHEMA_VERSION = 1;
-  var APP_VERSION = '0.9.9';
+  var APP_VERSION = '0.9.10';
+  // חידושים לכל גרסה (החדשה למעלה). מוצג פעם אחת למשתמש אחרי עדכון; מי שדילג רואה הכול מרוכז
+  var WHATS_NEW = [
+    { v: '0.9.10', date: '2026-12', items: [
+      'שיוך מסמכים מסודר בקבוצות: כללי, קבלן והוצאות נוספות. נוספו "קבלן — כללי", "הוצאות — כללי" ושיוך לקטגוריה שלמה.',
+      'מסמכים של הקבלן ושל ההוצאות נשמרים בתיקייה המתאימה להם ב-Drive.',
+      'מסמכים מיומן התיעוד מופיעים גם בסינון של הקבלן או ההוצאות שהרשומה משויכת אליהם.',
+      'מחשבון המדד: כשבוחרים חודש ידנית מופיע "נבחר ידנית", וכפתור לחזרה למדד האחרון.',
+      'החלון הזה: אחרי כל עדכון תראו בקצרה מה התחדש.'
+    ] }
+  ];
   var TERMS_VERSION = '2026-11-24'; // לשנות כשמשנים את התנאים — כולם יתבקשו לאשר שוב
 
   var ROOT_NAME = 'פרויקט הבית שלי';
@@ -456,21 +466,50 @@
       renderUser();
       setSync('', 'מחובר');
       logEvent(goSetup ? 'signup' : 'login');
-      ensureTermsRecorded();
+      var termsAsked = ensureTermsRecorded();
       if (goSetup || !isSetup()) { startWizard(); location.hash = '#/setup'; }
       route();
+      if (!termsAsked) maybeShowWhatsNew();
     });
   }
   function isSetup() { return state.s.setupComplete === 'true'; }
   // אישור תנאים: נשמר פעם אחת בגיליון של המשתמש (ובגיליון המשתמשים של המנהל)
   function ensureTermsRecorded() {
-    if (state.s.termsVersion === TERMS_VERSION) { storeSet('terms', TERMS_VERSION); return; }
-    if (termsOkHere()) { recordTerms(storeGet('termsAt') || nowIso()); return; }
+    if (state.s.termsVersion === TERMS_VERSION) { storeSet('terms', TERMS_VERSION); return false; }
+    if (termsOkHere()) { recordTerms(storeGet('termsAt') || nowIso()); return false; }
     openModal('אישור תנאים', '<p>לפני שממשיכים, צריך לאשר את המסמכים האלה פעם אחת:</p>' +
       '<label class="terms-check"><input type="checkbox" id="terms-ok2"><span>קראתי והבנתי את <a href="privacy.html" target="_blank" rel="noopener">מדיניות הפרטיות</a> ואת <a href="terms.html" target="_blank" rel="noopener">תנאי השימוש והגבלת האחריות</a>, ואני מסכים/ה להם.</span></label>' +
       '<div class="error-box" id="m-err" hidden></div><div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="logout">יציאה</button><button type="button" class="btn btn-primary" data-action="accept-terms">אישור והמשך</button></div>');
     form = { kind: 'terms', data: {} };
     var x = document.querySelector('#modal .modal-head .icon-btn'); if (x) x.hidden = true;
+    return true;
+  }
+  // ---------- מה חדש ----------
+  function verCmp(a, b) {
+    var x = String(a || '0').split('.'), y = String(b || '0').split('.');
+    for (var i = 0; i < Math.max(x.length, y.length); i++) { var d = (parseInt(x[i], 10) || 0) - (parseInt(y[i], 10) || 0); if (d) return d; }
+    return 0;
+  }
+  // משתמש ותיק בלי סימון — ראה עד 0.9.9 (הגרסה שלפני שהחלון נוסף)
+  function seenKey() { return 'seenVersion.' + ((state.user && state.user.email) || ''); }
+  function seenVersion() { return state.s.seenVersion || storeGet(seenKey()) || '0.9.9'; }
+  function markSeen() {
+    storeSet(seenKey(), APP_VERSION);
+    if (state.s.seenVersion !== APP_VERSION) saveSettings({ seenVersion: APP_VERSION }).catch(function () {});
+  }
+  function maybeShowWhatsNew() {
+    if (!isSetup()) return; // משתמש חדש מסומן בסיום האשף
+    var seen = seenVersion();
+    var list = WHATS_NEW.filter(function (w) { return verCmp(w.v, seen) > 0 && verCmp(w.v, APP_VERSION) <= 0; });
+    if (!list.length) { if (verCmp(seen, APP_VERSION) < 0) markSeen(); return; }
+    if ($('modal').open) return;
+    openModal(list.length > 1 ? 'מה חדש מאז הביקור הקודם' : 'מה חדש בגרסה ' + list[0].v,
+      '<div class="whatsnew">' + list.map(function (w) {
+        return '<section><div class="wn-head"><span class="badge info num">גרסה ' + esc(w.v) + '</span></div><ul>' +
+          w.items.map(function (t) { return '<li>' + icon('check', 18) + '<span>' + esc(t) + '</span></li>'; }).join('') + '</ul></section>';
+      }).join('') + '</div>' +
+      '<div class="modal-actions"><button type="button" class="btn btn-primary" data-action="modal-close">מעולה, הבנתי</button></div>');
+    markSeen();
   }
   function recordTerms(at) {
     storeSet('terms', TERMS_VERSION);
@@ -870,6 +909,7 @@
     btn.disabled = true;
     var payload = draftSettingsPayload();
     payload.setupComplete = 'true';
+    if (!state.s.seenVersion) payload.seenVersion = APP_VERSION;
     withSync(saveStages(draft.stages).then(function () { return saveSettings(payload); }), 'ההגדרות נשמרו')
       .then(function () {
         logActivity('setup', 'Settings', 'track=' + draft.track);
@@ -1317,11 +1357,16 @@
   var calcForm = { amount: '', baseIdx: '', targetMonth: '', targetIdx: '', linked: '', floor: true, manual: false };
   function initCalcPage() {
     scDraft = clone(scenarioList()).map(function (x) { delete x._row; return x; });
-    calcForm = { stage: '', amount: '', baseIdx: state.s.baseIndex || '', targetDate: todayIso(), targetMonth: '', targetIdx: '', linked: state.s.linkedPct || '100', floor: state.s.indexFloor !== 'false', manual: false };
-    var km0 = C.knownMonthFor(calcForm.targetDate);
-    if (km0) { calcForm.targetMonth = km0.y + '-' + ('0' + km0.m).slice(-2); fillCalcTarget(); return; }
-    var lat = cbsLatest();
-    if (lat) { calcForm.targetMonth = lat.y + '-' + ('0' + lat.m).slice(-2); fillCalcTarget(); }
+    calcForm = { stage: '', amount: '', baseIdx: state.s.baseIndex || '', targetDate: todayIso(), targetMonth: '', targetIdx: '', linked: state.s.linkedPct || '100', floor: state.s.indexFloor !== 'false', manual: false, monthManual: false };
+    calcUseLatest();
+  }
+  // המדד הידוע היום (ואם עוד לא פורסם — האחרון שפורסם)
+  function calcUseLatest() {
+    calcForm.targetDate = todayIso(); calcForm.monthManual = false;
+    var km0 = C.knownMonthFor(calcForm.targetDate), lat = cbsLatest();
+    if (km0 && (!lat || cbsValue(km0.y, km0.m) != null)) calcForm.targetMonth = km0.y + '-' + ('0' + km0.m).slice(-2);
+    else if (lat) calcForm.targetMonth = lat.y + '-' + ('0' + lat.m).slice(-2);
+    fillCalcTarget();
   }
   function fillCalcTarget() {
     var ym = C.ymKey(calcForm.targetMonth); if (!ym) return;
@@ -1341,7 +1386,11 @@
     var h = $('cf-hint');
     if (h) {
       var ym = C.ymKey(cf.targetMonth), raw = ym ? cbsValue(ym.y, ym.m) : null;
-      h.textContent = cf.manual ? 'הוזן ידנית' : (cf.targetDate && ym ? 'המדד הידוע ב-' + C.fmtDate(cf.targetDate) + ' הוא מדד ' + C.monthName(ym.y, ym.m) + '. ' : '') +  (raw != null ? (contractFactor() ? 'לפי הלמ״ס, מומר לבסיס החוזה (' + raw + ' בלמ״ס)' : 'לפי הלמ״ס, בבסיס הנוכחי') : (ym ? 'אין נתון בלמ״ס לחודש הזה' : ''));
+      var src = raw != null ? (contractFactor() ? 'לפי הלמ״ס, מומר לבסיס החוזה (' + raw + ' בלמ״ס)' : 'לפי הלמ״ס, בבסיס הנוכחי') : (ym ? 'אין נתון בלמ״ס לחודש הזה' : '');
+      var latestBtn = ' <button type="button" class="link-btn" data-action="calc-latest">השתמש במדד האחרון</button>';
+      if (cf.manual) h.innerHTML = 'מדד שהוזן ידנית.' + latestBtn;
+      else if (cf.monthManual) h.innerHTML = esc('נבחר ידנית: מדד ' + (ym ? C.monthName(ym.y, ym.m) : '') + '. ' + src) + latestBtn;
+      else h.textContent = (cf.targetDate && ym ? 'המדד הידוע ב-' + C.fmtDate(cf.targetDate) + ' הוא מדד ' + C.monthName(ym.y, ym.m) + '. ' : '') + src;
     }
     if (!(A > 0) || !(bi > 0) || !(ti > 0)) { out.innerHTML = '<p class="muted small">יש להזין סכום, מדד בסיס ומדד יעד.</p>'; return; }
     var rate = ti / bi - 1;
@@ -1575,9 +1624,15 @@
   function linkLabel(key) {
     var p = String(key).split(':'), t = p[0], id = p.slice(1).join(':');
     if (t === 'stage') return 'אבן דרך: ' + stageName(id);
-    if (t === 'contractor') return 'קבלן';
-    if (t === 'cat') { var cc = catById(id); return cc ? 'הוצאות: ' + cc.name : 'קטגוריה (נמחקה)'; }
-    if (t === 'jr') { var jj = state.journal.filter(function (x) { return x.id === id; })[0]; return jj ? 'יומן: ' + jj.title : 'יומן (נמחק)'; }
+    if (t === 'contractor') return 'קבלן — כללי';
+    if (t === 'expenses') return 'הוצאות — כללי';
+    if (t === 'cat') { var cc = catById(id); return cc ? 'הוצאות — ' + cc.name : 'קטגוריה (נמחקה)'; }
+    if (t === 'jr') {
+      var jj = state.journal.filter(function (x) { return x.id === id; })[0];
+      if (!jj) return 'יומן (נמחק)';
+      var jl = String(jj.links || '').split(',').filter(Boolean)[0];
+      return 'יומן: ' + jj.title + (jl ? ' · ' + (/^stage:/.test(jl) ? 'קבלן — ' : '') + linkLabel(jl) : '');
+    }
     if (t === 'req') { var q = state.requests.filter(function (x) { return x.id === id; })[0]; return q ? 'דרישה · ' + stageName(q.stageId) : 'דרישה (נמחקה)'; }
     if (t === 'pay') {
       var pay = state.payments.filter(function (x) { return x.id === id; })[0];
@@ -1588,18 +1643,29 @@
     if (t === 'exp') { var ex = expById(id); return ex ? 'הוצאה: ' + ex.name : 'הוצאה (נמחקה)'; }
     return 'כללי';
   }
-  function docScope(d) {
-    var k = docLinks(d)[0] || '';
-    if (/^(stage|req|contractor)/.test(k)) return 'contractor';
-    if (/^(exp|cat):/.test(k)) return 'expenses';
+  function keyScope(k) {
+    k = k || '';
+    if (/^(stage:|req:|contractor$)/.test(k)) return 'contractor';
+    if (/^(exp:|cat:|expenses$)/.test(k)) return 'expenses';
     if (/^jr:/.test(k)) return 'journal';
     if (/^pay:/.test(k)) { var p = state.payments.filter(function (x) { return 'pay:' + x.id === k; })[0]; return p && p.type === 'expense' ? 'expenses' : 'contractor'; }
     return 'general';
   }
+  // כל התחומים של מסמך: מסמך יומן מופיע גם בתחום שרשומת היומן משויכת אליו
+  function docScopes(d) {
+    var k = docLinks(d)[0] || '', sc = [keyScope(k)];
+    if (/^jr:/.test(k)) {
+      var j = state.journal.filter(function (x) { return 'jr:' + x.id === k; })[0];
+      var jl = j ? String(j.links || '').split(',').filter(Boolean)[0] : '';
+      var s2 = jl ? keyScope(jl) : '';
+      if (s2 && s2 !== 'general' && s2 !== 'journal') sc.push(s2);
+    }
+    return sc;
+  }
   function docFolderRole(link) {
     var k = link || '';
-    if (/^(stage|req):/.test(k)) return 'sub1';
-    if (/^(exp|cat):/.test(k)) return 'sub2';
+    if (/^(stage:|req:|contractor$)/.test(k)) return 'sub1';
+    if (/^(exp:|cat:|expenses$)/.test(k)) return 'sub2';
     if (/^jr:/.test(k)) return 'sub4';
     if (/^pay:/.test(k)) { var p = state.payments.filter(function (x) { return 'pay:' + x.id === k; })[0]; return p && p.type === 'expense' ? 'sub2' : 'sub1'; }
     return 'sub3';
@@ -1666,12 +1732,21 @@
   // חלון העלאה
   var docUpload = null; // {link, files:[], type, desc}
   function linkOptions() {
-    var o = [['', 'כללי — ללא שיוך']];
-    ledger().forEach(function (r, i) { o.push(['stage:' + r.stageId, 'אבן דרך ' + (i + 1) + ': ' + r.name]); });
-    state.requests.forEach(function (q) { o.push(['req:' + q.id, 'דרישה · ' + stageName(q.stageId) + ' · ' + C.fmtDate(q.receivedDate)]); });
-    state.payments.forEach(function (p) { o.push(['pay:' + p.id, linkLabel('pay:' + p.id) + ' · ' + C.fmtDate(p.date)]); });
-    state.expenses.forEach(function (e) { var c = catById(e.categoryId); o.push(['exp:' + e.id, 'הוצאה: ' + (c ? c.name + ' — ' : '') + e.name]); });
-    return o;
+    var stages = [], reqs = [], cPays = [], cats = [], exps = [];
+    ledger().forEach(function (r, i) { stages.push(['stage:' + r.stageId, 'אבן דרך ' + (i + 1) + ': ' + r.name]); });
+    state.requests.forEach(function (q) { reqs.push(['req:' + q.id, 'דרישה · ' + stageName(q.stageId) + ' · ' + C.fmtDate(q.receivedDate)]); });
+    state.payments.forEach(function (p) {
+      var it = ['pay:' + p.id, linkLabel('pay:' + p.id) + ' · ' + C.fmtDate(p.date)];
+      if (p.type === 'expense') exps.push(it); else cPays.push(it);
+    });
+    state.categories.forEach(function (c) { cats.push(['cat:' + c.id, 'קטגוריה: ' + c.name]); });
+    // הוצאות לפני תשלומי ההוצאות
+    exps = state.expenses.map(function (e) { var c = catById(e.categoryId); return ['exp:' + e.id, 'הוצאה: ' + (c ? c.name + ' — ' : '') + e.name]; }).concat(exps);
+    return [
+      { group: 'כללי', options: [['', 'כללי — ללא שיוך']] },
+      { group: 'קבלן', options: [['contractor', 'קבלן — כללי']].concat(stages, reqs, cPays) },
+      { group: 'הוצאות נוספות', options: [['expenses', 'הוצאות — כללי']].concat(cats, exps) }
+    ];
   }
   function openDocUpload(link, type) {
     docUpload = { files: [] };
@@ -1805,7 +1880,7 @@
   }
   var docFilter = { type: '', scope: '' };
   function documentsView() {
-    var list = state.docs.filter(function (d) { return (!docFilter.type || d.type === docFilter.type) && (!docFilter.scope || docScope(d) === docFilter.scope); });
+    var list = state.docs.filter(function (d) { return (!docFilter.type || d.type === docFilter.type) && (!docFilter.scope || docScopes(d).indexOf(docFilter.scope) >= 0); });
     var opt = function (arr, v) { return arr.map(function (o) { return '<option value="' + o[0] + '"' + (v === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join(''); };
     return '<section class="card"><div class="row between"><div class="muted small">' + state.docs.length + ' מסמכים · ' +
       '<a href="' + esc(state.rootLink) + '" target="_blank" rel="noopener">לתיקייה ב-Drive</a></div>' +
@@ -2700,8 +2775,11 @@
     var req = opts.required ? ' <span class="req" aria-hidden="true">*</span>' : '';
     var input;
     if (opts.type === 'select') {
+      var optHtml = function (o) { return '<option value="' + esc(o[0]) + '"' + (String(v) === String(o[0]) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; };
       input = '<select id="' + id + '" data-mf="' + key + '">' + opts.options.map(function (o) {
-        return '<option value="' + esc(o[0]) + '"' + (String(v) === String(o[0]) ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
+        // קבוצה: {group: 'שם', options: [[value,label],...]}
+        if (o && o.group) return o.options.length ? '<optgroup label="' + esc(o.group) + '">' + o.options.map(optHtml).join('') + '</optgroup>' : '';
+        return optHtml(o);
       }).join('') + '</select>';
     } else {
       input = '<input id="' + id + '" data-mf="' + key + '" type="' + (opts.type || 'text') + '" value="' + esc(v) + '"' +
@@ -2960,11 +3038,13 @@
     if (t.hasAttribute('data-cf')) {
       var ck = t.getAttribute('data-cf');
       calcForm[ck] = ck === 'floor' ? t.value === 'true' : t.value;
-      if (ck === 'targetDate') { var km = C.knownMonthFor(calcForm.targetDate); if (km) { calcForm.targetMonth = km.y + '-' + ('0' + km.m).slice(-2); var tm = $('cf-targetMonth'); if (tm) tm.value = calcForm.targetMonth; } ck = 'targetMonth'; }
+      if (ck === 'targetMonth') calcForm.monthManual = true;
+      if (ck === 'targetDate') { calcForm.monthManual = false; var km = C.knownMonthFor(calcForm.targetDate); if (km) { calcForm.targetMonth = km.y + '-' + ('0' + km.m).slice(-2); var tm = $('cf-targetMonth'); if (tm) tm.value = calcForm.targetMonth; } ck = 'targetMonth'; }
       if (ck === 'targetMonth') { fillCalcTarget(); var ti = $('cf-targetIdx'); if (ti) ti.value = calcForm.targetIdx; }
       if (ck === 'stage') {
         var sr = calcForm.stage ? findStage(calcForm.stage) : null;
         if (sr) {
+          calcForm.monthManual = false;
           calcForm.amount = String(sr.base); calcForm.linked = sr.base ? String(C.round2(sr.linkedBase / sr.base * 100)) : '0';
           if (sr.date) { calcForm.targetDate = sr.date < todayIso() ? sr.date : todayIso(); var td = $('cf-targetDate'); if (td) td.value = calcForm.targetDate; var km2 = C.knownMonthFor(calcForm.targetDate); if (km2) { calcForm.targetMonth = km2.y + '-' + ('0' + km2.m).slice(-2); var tm2 = $('cf-targetMonth'); if (tm2) tm2.value = calcForm.targetMonth; fillCalcTarget(); var ti2 = $('cf-targetIdx'); if (ti2) ti2.value = calcForm.targetIdx; } }
           ['amount', 'linked'].forEach(function (k) { var el = $('cf-' + k); if (el) el.value = calcForm[k]; });
@@ -3092,7 +3172,7 @@
       case 'feedback': openFeedback(); return;
       case 'accept-terms':
         if (!$('terms-ok2').checked) { showErrors('m-err', ['יש לסמן את התיבה כדי להמשיך']); return; }
-        closeModal(); recordTerms(nowIso()); toast('תודה, האישור נשמר', 'ok'); return;
+        closeModal(); recordTerms(nowIso()); toast('תודה, האישור נשמר', 'ok'); setTimeout(maybeShowWhatsNew, 600); return;
       case 'send-feedback': sendFeedback(btn); return;
       case 'nav-toggle': try { localStorage.setItem('hmp.navCollapsed', navCollapsed() ? '0' : '1'); } catch (e) {} applyNavCollapsed(); return;
       case 'sim-toggle': {
@@ -3132,6 +3212,10 @@
       case 'del-tk': deleteTask(btn.getAttribute('data-id')); return;
       case 'toggle-tk': toggleTask(btn.getAttribute('data-id')); return;
       case 'tk-show-done': tkShowDone = !tkShowDone; softRerender(); return;
+      case 'calc-latest':
+        calcUseLatest();
+        ['targetDate', 'targetMonth', 'targetIdx'].forEach(function (k) { var el = $('cf-' + k); if (el) el.value = calcForm[k]; });
+        updateCalcOut(); return;
       case 'set-view': storeSet('view.' + btn.getAttribute('data-key'), btn.getAttribute('data-mode')); softRerender(); return;
       case 'sort': {
         var sk = btn.getAttribute('data-key'), sc = btn.getAttribute('data-col'), cur = sortState[sk] || {};
