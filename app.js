@@ -10,9 +10,14 @@
   var FOLDER_MIME = 'application/vnd.google-apps.folder';
   var SHEET_MIME = 'application/vnd.google-apps.spreadsheet';
   var SCHEMA_VERSION = 1;
-  var APP_VERSION = '0.9.10';
+  var APP_VERSION = '0.9.11';
+  var DEMO = !!window.HM_DEMO; // מצב הדגמה (index.html?demo=1) — נתונים לדוגמה בזיכרון
   // חידושים לכל גרסה (החדשה למעלה). מוצג פעם אחת למשתמש אחרי עדכון; מי שדילג רואה הכול מרוכז
   var WHATS_NEW = [
+    { v: '0.9.11', date: '2026-12', items: [
+      'מצב הדגמה: "נסו בלי הרשמה" פותח את האפליקציה עם פרויקט לדוגמה, בלי התחברות ובלי שמירה. אפשר לשלוח את הקישור לחברים שקונים דירה.',
+      'מדיניות הפרטיות עודכנה: ספירת ביקורים אנונימית (בלי מייל ובלי מזהה) ומצב ההדגמה.'
+    ] },
     { v: '0.9.10', date: '2026-12', items: [
       'שיוך מסמכים מסודר בקבוצות: כללי, קבלן והוצאות נוספות. נוספו "קבלן — כללי", "הוצאות — כללי" ושיוך לקטגוריה שלמה.',
       'מסמכים של הקבלן ושל ההוצאות נשמרים בתיקייה המתאימה להם ב-Drive.',
@@ -434,7 +439,7 @@
   function fetchUser() {
     return api('https://www.googleapis.com/oauth2/v3/userinfo').then(function (u) {
       state.user = u;
-      if (u.email) storeSet('email', u.email);
+      if (u.email && !DEMO) storeSet('email', u.email);
       return u;
     });
   }
@@ -475,6 +480,7 @@
   function isSetup() { return state.s.setupComplete === 'true'; }
   // אישור תנאים: נשמר פעם אחת בגיליון של המשתמש (ובגיליון המשתמשים של המנהל)
   function ensureTermsRecorded() {
+    if (DEMO) return false;
     if (state.s.termsVersion === TERMS_VERSION) { storeSet('terms', TERMS_VERSION); return false; }
     if (termsOkHere()) { recordTerms(storeGet('termsAt') || nowIso()); return false; }
     openModal('אישור תנאים', '<p>לפני שממשיכים, צריך לאשר את המסמכים האלה פעם אחת:</p>' +
@@ -498,7 +504,7 @@
     if (state.s.seenVersion !== APP_VERSION) saveSettings({ seenVersion: APP_VERSION }).catch(function () {});
   }
   function maybeShowWhatsNew() {
-    if (!isSetup()) return; // משתמש חדש מסומן בסיום האשף
+    if (DEMO || !isSetup()) return; // משתמש חדש מסומן בסיום האשף
     var seen = seenVersion();
     var list = WHATS_NEW.filter(function (w) { return verCmp(w.v, seen) > 0 && verCmp(w.v, APP_VERSION) <= 0; });
     if (!list.length) { if (verCmp(seen, APP_VERSION) < 0) markSeen(); return; }
@@ -3274,7 +3280,7 @@
   var pwa = { prompt: null };
   function isStandalone() { return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true; }
   function isIOS() { return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
-  function canInstall() { return !isStandalone() && (!!pwa.prompt || isIOS()); }
+  function canInstall() { return !DEMO && !isStandalone() && (!!pwa.prompt || isIOS()); }
   function refreshInstallUI() {
     Array.prototype.forEach.call(document.querySelectorAll('.install-entry'), function (el) { el.hidden = !canInstall(); });
     var st = $('install-status'); if (st) st.innerHTML = installStatusHtml();

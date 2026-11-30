@@ -1,11 +1,11 @@
 // Home Manager Payments — Service Worker
 // אסטרטגיה: קודם רשת (תמיד הגרסה העדכנית), ואם אין חיבור — מהמטמון.
 // נתוני המשתמש (Google Drive/Sheets) לא עוברים כאן ולא נשמרים במטמון.
-var VERSION = '0.9.10';
+var VERSION = '0.9.11';
 var CACHE = 'hmp-' + VERSION;
 var SHELL = [
   './', './index.html', './styles.css?v=' + VERSION, './calc.js?v=' + VERSION, './app.js?v=' + VERSION,
-  './config.js', './manifest.webmanifest', './data/index.json',
+  './config.js', './visit.js?v=' + VERSION, './manifest.webmanifest', './data/index.json',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png'
 ];
 
