@@ -526,3 +526,57 @@ html.nav-collapsed .foot-links span{display:none}
 .demo-bar-btns{display:flex;gap:8px;flex:none}
 .demo-bar .btn{white-space:nowrap}
 @media (max-width:700px){.demo-bar{font-size:12.5px;padding:6px 10px}}
+/* הרשאות וניהול (0.9.12) */
+.sys-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;border-radius:12px;padding:9px 14px;margin-bottom:14px;font-size:14px;border:1px solid}
+.sys-banner.info{background:var(--brand-soft);color:var(--brand);border-color:#cfdbea}
+.sys-banner.warn{background:#fff4d6;color:#5c4300;border-color:#f0dca0}
+.sys-banner.static{margin:4px 0 12px}
+.sys-banner .icon-btn{flex:none;color:inherit}
+.access-card{max-width:460px}
+.access-card .fields{margin:14px 0;text-align:right}
+.access-card .access-actions{justify-content:center;margin-top:14px}
+.notice{border-radius:10px;padding:10px 12px;margin:12px 0;font-size:14px}
+.notice.ok{background:var(--ok-soft);color:var(--ok)}
+.nav a.nav-off{opacity:.55}
+.nav a.nav-off span::after{content:" · כבויה";font-size:11px}
+.adm-sec h2{display:flex;align-items:center;gap:8px}
+.adm-sec h3{font-size:15px;margin:14px 0 8px}
+.adm-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.adm-modes{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
+.adm-mode{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer}
+.adm-mode.on{border-color:var(--brand-2);background:var(--brand-soft)}
+.adm-mode input{margin-top:4px}
+.adm-mode small{display:block;color:var(--muted);font-size:12.5px;line-height:1.4;margin-top:2px}
+.adm-toggles{display:flex;flex-wrap:wrap;gap:10px 20px}
+.adm-switch{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;user-select:none}
+.adm-switch input{position:absolute;opacity:0;width:1px;height:1px}
+.adm-track{width:36px;height:20px;border-radius:12px;background:#cfd6e0;position:relative;transition:background .15s;flex:none}
+.adm-track::after{content:"";position:absolute;top:2px;right:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:right .15s}
+.adm-switch input:checked+.adm-track{background:var(--ok)}
+.adm-switch input:checked+.adm-track::after{right:18px}
+.adm-switch input:focus-visible+.adm-track{outline:2px solid var(--brand-2);outline-offset:2px}
+.adm-inline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px;font-size:14px}
+.adm-inline input{width:70px}
+.adm-list,.adm-users{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.adm-row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.adm-hist{margin:6px 0 0;padding-inline-start:18px}
+.adm-filters{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}
+.adm-filters input{flex:1;min-width:160px}
+.adm-user{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center}
+.adm-user.off{background:#fafbfc;opacity:.75}
+.adm-u-main{min-width:220px;flex:1}
+.adm-u-ctl{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.adm-sel{display:flex;flex-direction:column;font-size:12px;color:var(--muted);gap:2px}
+.adm-sel select{font-size:13px;padding:4px 6px;min-width:96px}
+.adm-u-btns{display:inline-flex;gap:2px}
+.adm-ref code{direction:ltr;unicode-bidi:embed;background:var(--bg);border-radius:6px;padding:1px 6px;font-size:12px}
+@media (max-width:700px){.adm-u-ctl{width:100%;justify-content:space-between}}
+.adm-top{margin-bottom:10px}
+.content>.sys-banner{margin:8px 28px 0;max-width:calc(1200px - 56px)}
+@media (max-width:760px){.content>.sys-banner{margin:8px 16px 0}}
+.adm-mode input{width:18px;height:18px;min-height:0;flex:none;padding:0;margin-top:3px}
+.adm-inline input{min-height:36px;padding:6px 8px}
+.adm-filters select{width:auto;flex:none}
+.adm-ref code{display:inline-block;direction:ltr;word-break:break-all;text-align:left}
+.adm-sel select{min-height:36px}
+.access-card textarea{width:100%}

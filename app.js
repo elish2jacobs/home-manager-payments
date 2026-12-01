@@ -10,10 +10,14 @@
   var FOLDER_MIME = 'application/vnd.google-apps.folder';
   var SHEET_MIME = 'application/vnd.google-apps.spreadsheet';
   var SCHEMA_VERSION = 1;
-  var APP_VERSION = '0.9.11';
+  var APP_VERSION = '0.9.12';
   var DEMO = !!window.HM_DEMO; // מצב הדגמה (index.html?demo=1) — נתונים לדוגמה בזיכרון
   // חידושים לכל גרסה (החדשה למעלה). מוצג פעם אחת למשתמש אחרי עדכון; מי שדילג רואה הכול מרוכז
   var WHATS_NEW = [
+    { v: '0.9.12', date: '2026-12', items: [
+      'תנאי השימוש ומדיניות הפרטיות עודכנו: הוספנו ניהול גישה למפעיל האפליקציה. נתוני הפרויקט שלך נשארים רק ב-Drive שלך, ואף אחד לא רואה אותם.',
+      'הודעות מערכת: לפעמים יופיע למעלה באנר עם מידע חשוב (למשל על תחזוקה).'
+    ] },
     { v: '0.9.11', date: '2026-12', items: [
       'מצב הדגמה: "נסו בלי הרשמה" פותח את האפליקציה עם פרויקט לדוגמה, בלי התחברות ובלי שמירה. אפשר לשלוח את הקישור לחברים שקונים דירה.',
       'מדיניות הפרטיות עודכנה: ספירת ביקורים אנונימית (בלי מייל ובלי מזהה) ומצב ההדגמה.'
@@ -26,7 +30,7 @@
       'החלון הזה: אחרי כל עדכון תראו בקצרה מה התחדש.'
     ] }
   ];
-  var TERMS_VERSION = '2026-11-24'; // לשנות כשמשנים את התנאים — כולם יתבקשו לאשר שוב
+  var TERMS_VERSION = '2026-12-01'; // לשנות כשמשנים את התנאים — כולם יתבקשו לאשר שוב
 
   var ROOT_NAME = 'פרויקט הבית שלי';
   var DATA_NAME = 'נתוני הבית';
@@ -78,7 +82,7 @@
     return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
   }
   function show(screenId) {
-    ['screen-loading', 'screen-login', 'screen-create', 'screen-config', 'screen-offline', 'screen-app'].forEach(function (id) {
+    ['screen-loading', 'screen-login', 'screen-create', 'screen-config', 'screen-offline', 'screen-access', 'screen-app'].forEach(function (id) {
       $(id).hidden = id !== screenId;
     });
   }
@@ -446,8 +450,11 @@
   function afterAuth() {
     loading('מחפש את הפרויקט שלך ב-Drive…');
     return fetchUser()
-      .then(findProject)
-      .then(function (proj) {
+      .then(function () { return Promise.all([checkAccess(), findProject()]); })
+      .then(function (res) {
+        applyAccess(res[0]);
+        if (!access.allowed) { showAccessScreen(); return; }
+        var proj = res[1];
         if (!proj) {
           $('create-name').textContent = state.user && state.user.given_name ? ', ' + state.user.given_name : '';
           show('screen-create');
@@ -533,7 +540,7 @@
       var body = JSON.stringify({
         event: kind, email: state.user.email, name: state.user.name || '',
         device: deviceLabel(),
-        version: APP_VERSION, track: kind === 'signup' ? '' : String(state.s.track || ''),
+        version: APP_VERSION, track: kind === 'signup' ? '' : String(state.s.track || ''), ref: kind === 'signup' ? (storeGet('ref') || '') : '',
         terms: kind === 'terms' ? TERMS_VERSION : (state.s.termsVersion || ''), termsAt: kind === 'terms' ? nowIso() : (state.s.termsAcceptedAt || '')
       });
       postLog(body);
@@ -544,6 +551,273 @@
   function deviceLabel() {
     var mobile = (window.matchMedia && matchMedia('(pointer:coarse)').matches) || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
     return (mobile ? 'נייד' : 'מחשב') + (isStandalone() ? ' · אפליקציה' : '');
+  }
+
+  // ---------- הרשאות גישה (0.9.12) ----------
+  // בכל כניסה שואלים את Apps Script (עם אסימון Google מאומת) אם המשתמש מורשה, ואילו לשוניות/באנר פעילים.
+  // נתוני הפרויקט לעולם לא נשלחים. אם הסקריפט לא עונה — אישור שמור במכשיר עד cacheDays ימים.
+  var access = { allowed: true, mode: 1, features: {}, banner: null, isOwner: false, role: 'user' };
+  var ACCESS_MSG = {
+    'not-approved': 'הגישה לאפליקציה פתוחה כרגע רק למשתמשים מאושרים.',
+    'admins-only': 'הגישה לאפליקציה פתוחה כרגע רק למנהלים.',
+    'group-closed': 'הגישה לאפליקציה סגורה כרגע לקבוצה שלך.',
+    disabled: 'החשבון שלך הושבת על ידי מנהל המערכת.',
+    maintenance: 'האפליקציה בתחזוקה. נחזור בקרוב — הנתונים שלך שמורים ב-Drive שלך.',
+    unavailable: 'לא ניתן לבדוק הרשאת גישה כרגע. בדוק את החיבור ונסה שוב בעוד כמה דקות.'
+  };
+  function captureRef() {
+    try { var m = /[?&]ref=([A-Za-z0-9]{4,12})/.exec(location.search); if (m) storeSet('ref', m[1].toUpperCase()); } catch (e) { /* ignore */ }
+  }
+  function secureCall(payload, ms) {
+    var ctl = window.AbortController ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, ms || 15000) : null;
+    payload.token = state.token; payload.version = APP_VERSION;
+    return fetch(CFG.LOG_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload), signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { return r.text(); })
+      .then(function (t) { clearTimeout(timer); try { return JSON.parse(t); } catch (e) { return { legacy: true }; } },
+        function (e) { clearTimeout(timer); throw e; });
+  }
+  function accessKey() { return 'access.' + ((state.user && state.user.email) || ''); }
+  function openAccess(extra) { var a = { allowed: true, mode: 1, features: {}, banner: null, isOwner: false, role: 'user' }; for (var k in extra) a[k] = extra[k]; return a; }
+  function checkAccess() {
+    if (DEMO || !logUrlOk()) return Promise.resolve(openAccess({ local: true }));
+    return secureCall({ event: 'access', ref: storeGet('ref') || '' }).then(function (j) {
+      if (j.legacy) return openAccess({ legacy: true }); // סקריפט ישן (לפני 0.9.12) — הכול פתוח
+      if (!j.ok) throw new Error(j.error || 'access');
+      storeSet('accessMode', String(j.mode));
+      if (j.allowed) storeSet(accessKey(), JSON.stringify({ a: j, at: Date.now() })); else storeSet(accessKey(), null);
+      return j;
+    }).catch(function () {
+      var c = null; try { c = JSON.parse(storeGet(accessKey()) || 'null'); } catch (e) { c = null; }
+      if (c && c.a && c.a.allowed && Date.now() - c.at < (Number(c.a.cacheDays) || 7) * 86400000) { c.a.cached = true; return c.a; }
+      var lm = storeGet('accessMode');
+      if (!lm || lm === '1') return openAccess({ cached: true });
+      return { allowed: false, reason: 'unavailable', mode: Number(lm) };
+    });
+  }
+  function featureOn(id) { return !(access.features && access.features[id] === false); }
+  function routeVisible(r) { return r.admin ? !!access.isOwner : (featureOn(r.id) || access.isOwner); }
+  function applyAccess(a) {
+    access = a || openAccess({});
+    buildNav();
+    renderBanner();
+  }
+  function renderBanner() {
+    var el = $('sys-banner'), b = access.banner;
+    if (!el) return;
+    if (!b || !b.text || (b.dismissible && storeGet('bannerOff') === b.id)) { el.hidden = true; el.innerHTML = ''; return; }
+    el.className = 'sys-banner ' + (b.type === 'warn' ? 'warn' : 'info');
+    el.innerHTML = '<span>' + esc(b.text) + '</span>' + (b.dismissible ? '<button type="button" class="icon-btn" data-action="banner-close" aria-label="סגירה">' + icon('x', 16) + '</button>' : '');
+    el.hidden = false;
+  }
+  function showAccessScreen() {
+    var a = access, u = state.user || {}, canRequest = /^(not-approved|admins-only|group-closed)$/.test(a.reason);
+    var body = '<h1>' + (a.reason === 'maintenance' ? 'האפליקציה בתחזוקה' : 'אין גישה כרגע') + '</h1>' +
+      '<p class="muted">' + esc(ACCESS_MSG[a.reason] || ACCESS_MSG.unavailable) + '</p>';
+    if (canRequest && a.request === 'pending') body += '<div class="notice ok">הבקשה שלך התקבלה וממתינה לאישור. תקבל/י מייל כשהיא תאושר.</div>';
+    else if (canRequest) {
+      body += '<div class="fields access-form">' +
+        '<div class="field wide"><label for="ar-name">שם</label><input id="ar-name" value="' + esc(u.name || '') + '" maxlength="80"></div>' +
+        '<div class="field wide"><label for="ar-ref">מי הפנה אותך? (לא חובה)</label><input id="ar-ref" maxlength="120" placeholder="שם או מייל"></div>' +
+        '<div class="field wide"><label for="ar-note">הערה (לא חובה)</label><textarea id="ar-note" rows="2" maxlength="500"></textarea></div></div>' +
+        '<button type="button" class="btn btn-primary btn-lg" data-action="access-request">שליחת בקשת גישה</button>';
+    }
+    if (a.reason === 'disabled' && CFG.CONTACT_EMAIL) body += '<p class="small">לפרטים: <a href="mailto:' + esc(CFG.CONTACT_EMAIL) + '">' + esc(CFG.CONTACT_EMAIL) + '</a></p>';
+    body += '<div class="row access-actions"><button type="button" class="btn btn-secondary" data-action="access-retry">נסה שוב</button>' +
+      '<button type="button" class="btn btn-ghost" data-action="logout">כניסה בחשבון אחר</button></div>' +
+      '<p class="small muted">מחובר/ת בתור ' + esc(u.email || '') + ' · <a href="index.html?demo=1">נסו את ההדגמה</a></p>';
+    $('access-body').innerHTML = body;
+    show('screen-access');
+  }
+  function sendAccessRequest(btn) {
+    btn.disabled = true;
+    secureCall({ event: 'request', name: $('ar-name').value.trim(), referrer: $('ar-ref').value.trim(), note: $('ar-note').value.trim(), ref: storeGet('ref') || '' })
+      .then(function (j) { if (!j.ok) throw new Error(); access.request = 'pending'; showAccessScreen(); toast('הבקשה נשלחה', 'ok'); })
+      .catch(function () { btn.disabled = false; toast('השליחה נכשלה. נסה שוב.', 'err'); });
+  }
+
+  // ---------- מסך ניהול (בעלים בלבד) ----------
+  var adm = { data: null, loading: false, err: '', q: '', filter: 'all', busy: false };
+  var MODE_INFO = [
+    [1, 'פתוח', 'כל מי שנכנס עם Google יכול להשתמש (ברירת מחדל).'],
+    [2, 'מיילים מאושרים', 'רק משתמשים שסומנו "מאושר". אחרים רואים טופס בקשת גישה.'],
+    [3, 'מנהלים בלבד', 'רק משתמשים בתפקיד מנהל שהמתג "פעיל" שלהם דולק.'],
+    [4, 'מנהלים ומשתמשיהם', 'מנהלים, ומשתמשים של קבוצות פתוחות (לפי מנהל, כולל "כללי").'],
+    [5, 'תחזוקה', 'רק את/ה. כל השאר רואים הודעת תחזוקה.']
+  ];
+  var FEATURE_LIST = [['tasks', 'משימות'], ['journal', 'יומן תיעוד'], ['contacts', 'אנשי קשר'], ['documents', 'מסמכים'], ['reports', 'דוחות וייצוא'], ['calculator', 'מחשבון מדד'], ['simulation', 'סימולציית מדד']];
+  var ROLE_LABEL = { user: 'משתמש', admin: 'מנהל', contractor: 'קבלן' };
+  function adminLoad() {
+    adm.loading = true; adm.err = '';
+    return secureCall({ event: 'admin', op: 'get' }, 25000).then(function (j) {
+      if (j.legacy) throw new Error('הסקריפט בגיליון הניהול עדיין בגרסה ישנה. יש לעדכן את Code.gs ולפרסם גרסה חדשה.');
+      if (!j.ok) throw new Error(j.error === 'auth' ? 'האימות מול Google נכשל. בדוק שה-CLIENT_ID ב-Code.gs זהה לזה שב-config.js.' : 'אין הרשאה');
+      adm.data = j; adm.at = nowIso();
+      // הבעלים רואה מיד את השפעת השינוי (לשוניות כבויות, באנר)
+      access.features = j.features || {}; access.banner = j.cfg && j.cfg.banner; access.mode = j.cfg && j.cfg.mode;
+      buildNav(); renderBanner();
+    }).catch(function (e) { adm.err = e.name === 'AbortError' ? 'הסקריפט לא הגיב. נסה שוב.' : (e.message || 'שגיאה'); })
+      .then(function () { adm.loading = false; if (currentRoute().id === 'admin') rerender(); });
+  }
+  function adminOp(payload, okMsg) {
+    if (adm.busy) return Promise.resolve();
+    adm.busy = true; setSync('busy', 'שומר…');
+    payload.event = 'admin';
+    return secureCall(payload, 25000).then(function (j) {
+      if (!j.ok) throw new Error({ exists: 'המייל כבר ברשימה', email: 'מייל לא תקין', mail: 'שליחת המייל נכשלה', missing: 'לא נמצא' }[j.error] || 'הפעולה נכשלה');
+      if (okMsg) toast(okMsg, 'ok');
+      return adminLoad();
+    }).catch(function (e) { toast(e.message || 'הפעולה נכשלה', 'err'); if (currentRoute().id === 'admin') rerender(); })
+      .then(function () { adm.busy = false; setSync('', 'מחובר'); });
+  }
+  function admSwitch(attrs, on, label) {
+    return '<label class="adm-switch"><input type="checkbox" ' + attrs + (on ? ' checked' : '') + '><span class="adm-track"></span>' + (label ? '<span>' + label + '</span>' : '') + '</label>';
+  }
+  function adminView() {
+    if (!access.isOwner) return '<section class="card"><p>אין הרשאה.</p></section>';
+    if (!adm.data && !adm.loading && !adm.err) adminLoad();
+    if (adm.err) return '<section class="card"><div class="error-box">' + esc(adm.err) + '</div><div class="row"><button type="button" class="btn btn-secondary" data-action="adm-reload">נסה שוב</button></div></section>';
+    if (!adm.data) return '<section class="card"><p class="muted">טוען נתוני ניהול…</p></section>';
+    var d = adm.data, cfg = d.cfg, admins = d.users.filter(function (u) { return u.role === 'admin'; });
+    var pend = d.requests.filter(function (q) { return q.status === 'pending'; });
+    // מצב גישה
+    var h = '<div class="row between adm-top"><span class="muted small">נתונים נכון ל-' + fmtDateTime(adm.at) + '</span><button type="button" class="btn btn-ghost btn-sm" data-action="adm-reload">רענון</button></div>' +
+      '<section class="card adm-sec"><h2>מצב גישה</h2><div class="adm-modes">' + MODE_INFO.map(function (m) {
+      return '<label class="adm-mode' + (cfg.mode === m[0] ? ' on' : '') + '"><input type="radio" name="adm-mode" data-adm="mode" value="' + m[0] + '"' + (cfg.mode === m[0] ? ' checked' : '') + '>' +
+        '<span><b>' + m[0] + ' · ' + m[1] + '</b><small>' + m[2] + '</small></span></label>';
+    }).join('') + '</div>';
+    if (cfg.mode === 4) {
+      h += '<h3>קבוצות פתוחות</h3><div class="adm-toggles">' + admSwitch('data-adm="group" data-key="general"', !!d.groups.general, 'כללי — משתמשים בלי מנהל') +
+        admins.map(function (a) { return admSwitch('data-adm="group" data-key="' + esc(a.email) + '"', !!d.groups[a.email], 'הקבוצה של ' + esc(a.name || a.email)); }).join('') + '</div>';
+    }
+    if (cfg.mode === 3) h += '<p class="hint">מנהל נכנס רק כשהמתג "פעיל" שלו דולק (בטבלת המשתמשים למטה).</p>';
+    h += '<div class="adm-inline"><label for="adm-cache">זמן אישור שמור במכשיר כשהסקריפט לא זמין</label><input id="adm-cache" type="number" min="1" max="30" value="' + cfg.cacheDays + '"> ימים ' +
+      '<button type="button" class="btn btn-secondary btn-sm" data-action="adm-cache">שמירה</button></div></section>';
+    // בקשות
+    h += '<section class="card adm-sec"><h2>בקשות גישה' + (pend.length ? ' <span class="badge warn num">' + pend.length + '</span>' : '') + '</h2>' +
+      (pend.length ? '<ul class="adm-list">' + pend.map(function (q) {
+        var mgr = q.ref ? (admins.filter(function (a) { return String(a.ref).toUpperCase() === String(q.ref).toUpperCase(); })[0] || {}) : {};
+        return '<li class="adm-row"><div><b>' + esc(q.name || q.email) + '</b> <span class="muted small">' + esc(q.email) + '</span>' +
+          '<div class="small muted">' + fmtDateTime(q.at) + (q.referrer ? ' · הפנה: ' + esc(q.referrer) : '') + (mgr.email ? ' · דרך הקישור של ' + esc(mgr.name || mgr.email) : '') + '</div>' +
+          (q.note ? '<div class="small">' + esc(q.note) + '</div>' : '') + '</div>' +
+          '<div class="row"><button type="button" class="btn btn-primary btn-sm" data-action="adm-decide" data-email="' + esc(q.email) + '" data-ok="1">אישור</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="adm-decide" data-email="' + esc(q.email) + '" data-ok="">דחייה</button></div></li>';
+      }).join('') + '</ul>' : '<p class="muted small">אין בקשות ממתינות.</p>') +
+      (d.requests.length > pend.length ? '<details class="small"><summary>טופלו (' + (d.requests.length - pend.length) + ')</summary><ul class="adm-hist">' + d.requests.filter(function (q) { return q.status !== 'pending'; }).slice(0, 30).map(function (q) {
+        return '<li>' + esc(q.email) + ' · ' + (q.status === 'approved' ? 'אושר' : 'נדחה') + ' · ' + fmtDateTime(q.doneAt) + '</li>';
+      }).join('') + '</ul></details>' : '') + '</section>';
+    // משתמשים
+    var q = adm.q.toLowerCase(), list = d.users.filter(function (u) {
+      if (q && (String(u.name) + ' ' + u.email).toLowerCase().indexOf(q) < 0) return false;
+      if (adm.filter === 'admins') return u.role === 'admin';
+      if (adm.filter === 'blocked') return !u.active;
+      if (adm.filter === 'unapproved') return !u.approved;
+      return true;
+    });
+    var mgrOpts = function (cur, self) {
+      return '<option value="">כללי</option>' + admins.filter(function (a) { return a.email !== self; }).map(function (a) { return '<option value="' + esc(a.email) + '"' + (a.email === cur ? ' selected' : '') + '>' + esc(a.name || a.email) + '</option>'; }).join('');
+    };
+    var base = (d.appUrl || '').replace(/\/$/, '') + '/';
+    h += '<section class="card adm-sec"><div class="adm-head"><h2>משתמשים <span class="muted small">(' + d.users.length + ')</span></h2>' +
+      '<button type="button" class="btn btn-primary btn-sm" data-action="adm-add">' + icon('plus', 16) + 'הוספת משתמש</button></div>' +
+      '<div class="adm-filters"><input type="search" id="adm-q" placeholder="חיפוש שם או מייל" value="' + esc(adm.q) + '">' +
+      '<select id="adm-filter">' + [['all', 'כולם'], ['admins', 'מנהלים'], ['blocked', 'מושבתים'], ['unapproved', 'לא מאושרים']].map(function (o) { return '<option value="' + o[0] + '"' + (adm.filter === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
+      '<ul class="adm-users">' + (list.length ? list.map(function (u) {
+        var e = esc(u.email);
+        return '<li class="adm-user' + (u.active ? '' : ' off') + '"><div class="adm-u-main"><b>' + esc(u.name || '—') + '</b> <span class="muted small">' + e + '</span>' +
+          '<div class="small muted">' + (u.registered ? 'נרשם ' + fmtDateTime(u.registered).split(' ')[0] : 'טרם נרשם') + (u.last ? ' · פעילות ' + fmtDateTime(u.last) : '') + (u.count ? ' · ' + u.count + ' כניסות' : '') + (u.device ? ' · ' + esc(u.device) : '') + '</div>' +
+          (u.note ? '<div class="small">' + esc(u.note) + '</div>' : '') +
+          (u.role === 'admin' && u.ref ? '<div class="small adm-ref">קישור הזמנה: <code dir="ltr">' + esc(base + '?ref=' + u.ref) + '</code> <button type="button" class="link-btn" data-action="adm-copy" data-text="' + esc(base + '?ref=' + u.ref) + '">העתקה</button></div>' : '') + '</div>' +
+          (u.email === d.owner ? '<div class="adm-u-ctl"><span class="badge ok">בעלים · תמיד מורשה</span></div></li>' : '<div class="adm-u-ctl">' +
+          '<label class="adm-sel">תפקיד<select data-adm="role" data-email="' + e + '">' + ['user', 'admin', 'contractor'].map(function (r) { return '<option value="' + r + '"' + (u.role === r ? ' selected' : '') + '>' + ROLE_LABEL[r] + '</option>'; }).join('') + '</select></label>' +
+          (u.role !== 'admin' ? '<label class="adm-sel">מנהל<select data-adm="manager" data-email="' + e + '">' + mgrOpts(u.manager, u.email) + '</select></label>' : '') +
+          admSwitch('data-adm="active" data-email="' + e + '"', u.active, 'פעיל') + admSwitch('data-adm="approved" data-email="' + e + '"', u.approved, 'מאושר') +
+          '<span class="adm-u-btns"><button type="button" class="icon-btn" title="הערה" data-action="adm-note" data-email="' + e + '">' + icon('edit', 16) + '</button>' +
+          '<button type="button" class="icon-btn" title="שליחת הזמנה במייל" data-action="adm-invite" data-email="' + e + '">' + icon('mail', 16) + '</button>' +
+          '<button type="button" class="icon-btn" title="הסרה מהרשימה" data-action="adm-del" data-email="' + e + '">' + icon('trash', 16) + '</button></span></div></li>');
+      }).join('') : '<li class="muted small">אין משתמשים תואמים.</li>') + '</ul></section>';
+    // לשוניות
+    h += '<section class="card adm-sec"><h2>לשוניות באפליקציה</h2><p class="hint">לשונית כבויה מוסתרת מכל המשתמשים (את/ה ממשיך/ה לראות אותה, מסומנת "כבויה").</p><div class="adm-toggles">' +
+      FEATURE_LIST.map(function (f) { return admSwitch('data-adm="feature" data-key="' + f[0] + '"', d.features[f[0]] !== false, f[1]); }).join('') + '</div></section>';
+    // באנר
+    var b = d.bannerRaw || {};
+    h += '<section class="card adm-sec"><h2>באנר הודעה</h2>' + (d.bannerRaw ? '<div class="sys-banner ' + (b.type === 'warn' ? 'warn' : 'info') + ' static"><span>' + esc(b.text) + '</span></div>' : '<p class="muted small">אין באנר פעיל.</p>') +
+      '<div class="fields"><div class="field wide"><label for="bn-text">טקסט</label><input id="bn-text" maxlength="300" value="' + esc(b.text || '') + '"></div>' +
+      '<div class="field"><label for="bn-type">סוג</label><select id="bn-type"><option value="info"' + (b.type !== 'warn' ? ' selected' : '') + '>מידע</option><option value="warn"' + (b.type === 'warn' ? ' selected' : '') + '>אזהרה</option></select></div>' +
+      '<div class="field"><label for="bn-from">מתאריך</label><input id="bn-from" type="date" value="' + esc(b.from || '') + '"></div>' +
+      '<div class="field"><label for="bn-to">עד תאריך</label><input id="bn-to" type="date" value="' + esc(b.to || '') + '"></div>' +
+      '<label class="sim-check wide"><input type="checkbox" id="bn-dis"' + (b.dismissible === false ? '' : ' checked') + '> המשתמש יכול לסגור את הבאנר</label></div>' +
+      '<div class="row"><button type="button" class="btn btn-primary btn-sm" data-action="adm-banner">שמירה</button>' + (d.bannerRaw ? '<button type="button" class="btn btn-ghost btn-sm" data-action="adm-banner-off">הסרה</button>' : '') + '</div></section>';
+    h += '<p class="hint">כל פעולה במסך הזה נרשמת בלשונית "יומן ניהול" בגיליון הניהול שלך.</p>';
+    return h;
+  }
+  function adminUser(email) { return (adm.data && adm.data.users.filter(function (u) { return u.email === email; })[0]) || null; }
+  function onAdminChange(t) {
+    var k = t.getAttribute('data-adm'), email = t.getAttribute('data-email');
+    if (k === 'mode') {
+      var m = Number(t.value);
+      if (m === 5 && !confirm('מצב תחזוקה חוסם את כל המשתמשים מלבדך. להמשיך?')) { rerender(); return; }
+      if (m !== 1 && !confirm('לעבור למצב "' + MODE_INFO[m - 1][1] + '"? משתמשים שלא עומדים בתנאי ייחסמו בכניסה הבאה שלהם.')) { rerender(); return; }
+      adminOp({ op: 'mode', mode: m }, 'מצב הגישה עודכן'); return;
+    }
+    if (k === 'group') { adminOp({ op: 'group', key: t.getAttribute('data-key'), on: t.checked }, 'עודכן'); return; }
+    if (k === 'feature') { adminOp({ op: 'feature', key: t.getAttribute('data-key'), on: t.checked }, t.checked ? 'הלשונית הופעלה' : 'הלשונית כובתה'); return; }
+    var f = {};
+    if (k === 'role') f.role = t.value;
+    if (k === 'manager') f.manager = t.value;
+    if (k === 'active') f.active = t.checked;
+    if (k === 'approved') f.approved = t.checked;
+    adminOp({ op: 'user', email: email, fields: f }, 'עודכן');
+  }
+  function onAdminAction(name, btn) {
+    var email = btn.getAttribute('data-email'), u;
+    switch (name) {
+      case 'adm-reload': adm.data = null; adm.err = ''; adminLoad(); rerender(); return;
+      case 'adm-cache': adminOp({ op: 'cacheDays', days: Number($('adm-cache').value) }, 'נשמר'); return;
+      case 'adm-decide': adminOp({ op: 'decide', email: email, approve: !!btn.getAttribute('data-ok') }, btn.getAttribute('data-ok') ? 'הבקשה אושרה ונשלח מייל' : 'הבקשה נדחתה'); return;
+      case 'adm-del':
+        if (!confirm('להסיר את ' + email + ' מרשימת המשתמשים?\nהנתונים שלו ב-Drive שלו לא נפגעים.')) return;
+        adminOp({ op: 'delUser', email: email }, 'הוסר'); return;
+      case 'adm-invite':
+        if (!confirm('לשלוח הזמנה במייל ל-' + email + '?')) return;
+        adminOp({ op: 'invite', email: email }, 'ההזמנה נשלחה'); return;
+      case 'adm-copy':
+        var txt = btn.getAttribute('data-text');
+        (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(function () { toast('הקישור הועתק', 'ok'); }, function () { toast(txt, ''); });
+        return;
+      case 'adm-note':
+        u = adminUser(email);
+        form = { kind: 'adm-note', data: { email: email } };
+        openModal('הערה — ' + email, '<div class="fields"><div class="field wide"><label for="an-note">הערה</label><textarea id="an-note" rows="3" maxlength="300">' + esc(u && u.note || '') + '</textarea></div></div>' +
+          '<div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="modal-close">ביטול</button><button type="button" class="btn btn-primary" data-action="adm-note-save">שמירה</button></div>');
+        return;
+      case 'adm-note-save':
+        var em = form && form.data.email, nt = $('an-note').value; closeModal();
+        adminOp({ op: 'user', email: em, fields: { note: nt } }, 'נשמר'); return;
+      case 'adm-add':
+        var admins = (adm.data ? adm.data.users : []).filter(function (x) { return x.role === 'admin'; });
+        form = { kind: 'adm-add', data: {} };
+        openModal('הוספת משתמש', '<div class="fields">' +
+          '<div class="field wide"><label for="aa-email">מייל <span class="req">*</span></label><input id="aa-email" type="email" dir="ltr" maxlength="120"></div>' +
+          '<div class="field wide"><label for="aa-name">שם</label><input id="aa-name" maxlength="80"></div>' +
+          '<div class="field"><label for="aa-role">תפקיד</label><select id="aa-role"><option value="user">משתמש</option><option value="admin">מנהל</option><option value="contractor">קבלן</option></select></div>' +
+          '<div class="field"><label for="aa-mgr">מנהל</label><select id="aa-mgr"><option value="">כללי</option>' + admins.map(function (a) { return '<option value="' + esc(a.email) + '">' + esc(a.name || a.email) + '</option>'; }).join('') + '</select></div>' +
+          '<label class="sim-check wide"><input type="checkbox" id="aa-ok" checked> מאושר</label>' +
+          '<label class="sim-check wide"><input type="checkbox" id="aa-inv"> שליחת הזמנה במייל</label></div>' +
+          '<div class="error-box" id="m-err" hidden></div><div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="modal-close">ביטול</button><button type="button" class="btn btn-primary" data-action="adm-add-save">הוספה</button></div>');
+        return;
+      case 'adm-add-save':
+        var ae = $('aa-email').value.trim().toLowerCase();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(ae)) { showErrors('m-err', ['מייל לא תקין']); return; }
+        var p = { op: 'addUser', email: ae, name: $('aa-name').value.trim(), role: $('aa-role').value, manager: $('aa-mgr').value, approved: $('aa-ok').checked, invite: $('aa-inv').checked };
+        closeModal(); adminOp(p, p.invite ? 'המשתמש נוסף וההזמנה נשלחה' : 'המשתמש נוסף'); return;
+      case 'adm-banner':
+        var text = $('bn-text').value.trim();
+        if (!text) { toast('יש לכתוב טקסט לבאנר', 'err'); return; }
+        adminOp({ op: 'banner', banner: { text: text, type: $('bn-type').value, from: $('bn-from').value, to: $('bn-to').value, dismissible: $('bn-dis').checked } }, 'הבאנר נשמר. יוצג למשתמשים בכניסה הבאה.'); return;
+      case 'adm-banner-off':
+        adminOp({ op: 'banner', banner: null }, 'הבאנר הוסר'); return;
+    }
   }
 
   // ---------- משוב ----------
@@ -625,6 +899,7 @@
     download: '<path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/>',
     grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
     list: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+    shield: '<path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
     menu: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>'
   };
   var ROUTES = [
@@ -640,6 +915,7 @@
     { id: 'calculator', title: 'מחשבון מדד', icon: 'calc' },
     { id: 'simulation', title: 'סימולציית מדד לאבני דרך', navTitle: 'סימולציית מדד', short: 'סימולציה', icon: 'sim' },
     { id: 'settings', title: 'הגדרות', icon: 'settings' },
+    { id: 'admin', title: 'ניהול', icon: 'shield', admin: true },
     { id: 'info', title: 'אודות', icon: 'info', foot: true },
     { id: 'more', title: 'עוד', icon: 'menu', mobile: true, mobileOnly: true }
   ];
@@ -649,8 +925,9 @@
     return '<svg viewBox="0 0 24 24" width="' + size + '" height="' + size + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICONS[name] + '</svg>';
   }
   function buildNav() {
-    $('nav').innerHTML = ROUTES.filter(function (r) { return !r.mobileOnly && !r.foot; }).map(function (r) {
-      return '<a href="#/' + r.id + '" data-route="' + r.id + '" title="' + r.title + '">' + icon(r.icon) + '<span>' + (r.navTitle || r.title) + '</span></a>';
+    $('nav').innerHTML = ROUTES.filter(function (r) { return !r.mobileOnly && !r.foot && routeVisible(r); }).map(function (r) {
+      var off = !r.admin && !featureOn(r.id); // לבעלים: לשונית שכובתה למשתמשים
+      return '<a href="#/' + r.id + '" data-route="' + r.id + '" title="' + r.title + (off ? ' (כבויה למשתמשים)' : '') + '"' + (off ? ' class="nav-off"' : '') + '>' + icon(r.icon) + '<span>' + (r.navTitle || r.title) + '</span></a>';
     }).join('');
     applyNavCollapsed();
     $('bottomnav').innerHTML = ROUTES.filter(function (r) { return r.mobile; }).map(function (r) {
@@ -674,6 +951,7 @@
   function route() {
     if ($('screen-app').hidden) return;
     var r = currentRoute();
+    if (!routeVisible(r)) { location.replace('#/dashboard'); return; }
     if (r.id !== lastRoute) {
       if (r.id === 'settings') draft = makeDraft();
       if (r.id === 'setup') startWizard();
@@ -1232,9 +1510,10 @@
     contacts: function () { return contactsView(); },
     tasks: function () { return tasksView(); },
     category: function (r, param) { if (!isSetup()) return needSetupCard(); return categoryView(param); },
+    admin: function () { return adminView(); },
     more: function () {
       var inst = '<li class="install-entry"' + (canInstall() ? '' : ' hidden') + '><a href="#" data-action="install">' + icon('download') + '<span>התקנת האפליקציה</span>' + icon('right', 16) + '</a></li>';
-      return '<section class="card"><ul class="more-list">' + ROUTES.filter(function (r) { return !r.mobile; }).map(function (r) {
+      return '<section class="card"><ul class="more-list">' + ROUTES.filter(function (r) { return !r.mobile && routeVisible(r); }).map(function (r) {
         return (r.id === 'settings' ? inst : '') + '<li><a href="#/' + r.id + '">' + icon(r.icon) + '<span>' + (r.navTitle || r.title) + '</span>' + icon('right', 16) + '</a></li>';
       }).join('') + '<li><a href="#" data-action="feedback">' + icon('chat') + '<span>שליחת משוב</span>' + icon('right', 16) + '</a></li></ul></section>' +
         '<section class="card"><div class="muted small">' + esc(state.user && state.user.email) + '</div><div class="row"><button type="button" class="btn btn-secondary btn-sm" data-action="logout">התנתקות</button></div></section>';
@@ -3041,6 +3320,9 @@
   function onInput(e) {
     var t = e.target;
     if (t.hasAttribute('data-mf')) { if (form) onModalInput(t); return; }
+    if (t.hasAttribute('data-adm')) { if (e.type === 'change') onAdminChange(t); return; }
+    if (t.id === 'adm-q') { adm.q = t.value; rerender(); var qi = $('adm-q'); if (qi) { qi.focus(); qi.setSelectionRange(qi.value.length, qi.value.length); } return; }
+    if (t.id === 'adm-filter') { if (e.type === 'change') { adm.filter = t.value; rerender(); } return; }
     if (t.hasAttribute('data-cf')) {
       var ck = t.getAttribute('data-cf');
       calcForm[ck] = ck === 'floor' ? t.value === 'true' : t.value;
@@ -3105,6 +3387,10 @@
   function softRerender() { var y = window.scrollY; rerender(); window.scrollTo(0, y); }
 
   function onAction(name, btn) {
+    if (/^adm-/.test(name)) return onAdminAction(name, btn);
+    if (name === 'banner-close') { if (access.banner) storeSet('bannerOff', access.banner.id); renderBanner(); return; }
+    if (name === 'access-request') return sendAccessRequest(btn);
+    if (name === 'access-retry') { loading('בודק הרשאה…'); afterAuth(); return; }
     var i = +btn.getAttribute('data-i');
     switch (name) {
       case 'logout': logout(); return;
@@ -3334,6 +3620,7 @@
   function boot() {
     if (!C) { document.body.innerHTML = '<p style="padding:24px">קובץ calc.js חסר.</p>'; return; }
     if (!CFG.CLIENT_ID || /PASTE_YOUR_CLIENT_ID/.test(CFG.CLIENT_ID)) { show('screen-config'); return; }
+    captureRef();
     initPwa();
     $('modal').addEventListener('cancel', function (ev) { if (form && form.kind === 'terms') ev.preventDefault(); });
     $('btn-retry').addEventListener('click', function () { location.reload(); });

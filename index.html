@@ -16,16 +16,16 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=0.9.11">
+  <link rel="stylesheet" href="styles.css?v=0.9.12">
   <script src="config.js"></script>
-  <script src="visit.js?v=0.9.11"></script>
+  <script src="visit.js?v=0.9.12"></script>
   <script>
     // מצב הדגמה (?demo=1): פרויקט לדוגמה בזיכרון, בלי Google ובלי שמירה
     (function () {
       var demo = /[?&]demo=1(&|#|$)/.test(location.search);
       window.HM_DEMO = demo;
       if (window.HMVisit) window.HMVisit(demo ? 'demo' : 'app');
-      if (demo) { document.write('<script src="demo/seed.js?v=0.9.11"><\/script><script src="demo/mock.js?v=0.9.11"><\/script>'); return; }
+      if (demo) { document.write('<script src="demo/seed.js?v=0.9.12"><\/script><script src="demo/mock.js?v=0.9.12"><\/script>'); return; }
       // יצאו מההדגמה בלי הכפתור — מנקים את החיבור המדומה
       try {
         if (sessionStorage.getItem('hmp.logged') === 'demo@example.com') { sessionStorage.removeItem('hmp.token'); sessionStorage.removeItem('hmp.logged'); }
@@ -34,8 +34,8 @@
       var g = document.createElement('script'); g.src = 'https://accounts.google.com/gsi/client'; g.async = true; document.head.appendChild(g);
     })();
   </script>
-  <script src="calc.js?v=0.9.11" defer></script>
-  <script src="app.js?v=0.9.11" defer></script>
+  <script src="calc.js?v=0.9.12" defer></script>
+  <script src="app.js?v=0.9.12" defer></script>
 </head>
 <body>
 
@@ -82,6 +82,16 @@
     <div class="auth-card">
       <h1>חסרה הגדרה</h1>
       <p class="muted">יש להדביק את ה-Client ID של Google בקובץ <b>config.js</b>. ראה שלב 6 במדריך ההתקנה.</p>
+    </div>
+  </div>
+
+  <!-- אין גישה (מצבי גישה / בקשת גישה) -->
+  <div id="screen-access" class="screen center" hidden>
+    <div class="auth-card access-card">
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/></svg>
+      </div>
+      <div id="access-body"></div>
     </div>
   </div>
 
@@ -135,6 +145,7 @@
           <span class="sync" id="sync-state" title="מצב שמירה"></span>
         </div>
       </header>
+      <div id="sys-banner" class="sys-banner" role="status" hidden></div>
       <main id="view" class="view" tabindex="-1"></main>
     </div>
 
