@@ -10,7 +10,7 @@
   var FOLDER_MIME = 'application/vnd.google-apps.folder';
   var SHEET_MIME = 'application/vnd.google-apps.spreadsheet';
   var SCHEMA_VERSION = 1;
-  var APP_VERSION = '0.9.12';
+  var APP_VERSION = '0.9.13';
   var DEMO = !!window.HM_DEMO; // מצב הדגמה (index.html?demo=1) — נתונים לדוגמה בזיכרון
   // חידושים לכל גרסה (החדשה למעלה). מוצג פעם אחת למשתמש אחרי עדכון; מי שדילג רואה הכול מרוכז
   var WHATS_NEW = [
@@ -299,7 +299,7 @@
       var rows = r.filter(function (x) { return x.id; });
       if (!rows.length && !state.s.categoriesSeeded) {
         var t = nowIso();
-        return appendRows('ExpenseCategories', C.DEFAULT_CATEGORIES.map(function (n, i) { return ['c' + (i + 1), String(i + 1), n, '0', t]; }))
+        return appendRows('ExpenseCategories', defOf('categories').map(function (n, i) { return ['c' + (i + 1), String(i + 1), n, '0', t]; }))
           .then(function () { return saveSettings({ categoriesSeeded: 'true' }); }).then(loadCategories);
       }
       rows.sort(function (a, b) { return C.num(a.order) - C.num(b.order); });
@@ -636,6 +636,21 @@
       .catch(function () { btn.disabled = false; toast('השליחה נכשלה. נסה שוב.', 'err'); });
   }
 
+  // ---------- ברירות מחדל לפרויקטים חדשים (0.9.13) ----------
+  // הבעלים יכול לשנות אותן במסך הניהול; מגיעות עם בדיקת הגישה. בלי סקריפט — ברירות המחדל שבקוד.
+  var TRACK_FIELDS = [['exemptPct', 'פטור מהצמדה (מסלול 1)', '%'], ['linkedPct', 'חלק צמוד (מסלול 1)', '%'], ['fixSurcharge', 'תוספת קיבוע (מסלול 2)', '%'], ['t3Surcharge', 'תוספת מוקדם / במסירה (מסלול 3)', '%']];
+  function factoryDefault(k) {
+    if (k === 'categories') return C.DEFAULT_CATEGORIES;
+    if (k === 'journalAreas') return JOURNAL_AREAS;
+    if (k === 'scenarios') return C.DEFAULT_SCENARIOS.map(function (x) { return { id: x.id, name: x.name, y1: x.y1, y2: x.y2, y3: x.y3, y4: '', y5: '' }; });
+    if (k === 'stages') return C.DEFAULT_STAGES;
+    if (k === 't3') return C.DEFAULT_T3;
+    if (k === 'track') { var o = {}; TRACK_FIELDS.forEach(function (f) { o[f[0]] = C.num(C.DEFAULT_SETTINGS[f[0]]); }); return o; }
+    return null;
+  }
+  function customDefaults() { return (access && access.defaults) || {}; }
+  function defOf(k) { var v = customDefaults()[k]; return clone(v != null ? v : factoryDefault(k)); }
+
   // ---------- מסך ניהול (בעלים בלבד) ----------
   var adm = { data: null, loading: false, err: '', q: '', filter: 'all', busy: false };
   var MODE_INFO = [
@@ -748,9 +763,185 @@
       '<div class="field"><label for="bn-to">עד תאריך</label><input id="bn-to" type="date" value="' + esc(b.to || '') + '"></div>' +
       '<label class="sim-check wide"><input type="checkbox" id="bn-dis"' + (b.dismissible === false ? '' : ' checked') + '> המשתמש יכול לסגור את הבאנר</label></div>' +
       '<div class="row"><button type="button" class="btn btn-primary btn-sm" data-action="adm-banner">שמירה</button>' + (d.bannerRaw ? '<button type="button" class="btn btn-ghost btn-sm" data-action="adm-banner-off">הסרה</button>' : '') + '</div></section>';
+    h += adminReportsHtml() + adminDefaultsHtml();
     h += '<p class="hint">כל פעולה במסך הזה נרשמת בלשונית "יומן ניהול" בגיליון הניהול שלך.</p>';
     return h;
   }
+  // ---------- דוחות (מסך ניהול) ----------
+  function repMonthLabel(k) { var p = k.split('-'); return HE_SHORT_M[+p[1] - 1] + ' ' + p[0].slice(2); }
+  var HE_SHORT_M = ['ינו׳', 'פבר׳', 'מרץ', 'אפר׳', 'מאי', 'יוני', 'יולי', 'אוג׳', 'ספט׳', 'אוק׳', 'נוב׳', 'דצמ׳'];
+  function adminRepLoad() {
+    adm.repLoading = true; adm.repErr = '';
+    return secureCall({ event: 'admin', op: 'reports' }, 30000).then(function (j) {
+      if (!j.ok) throw new Error('טעינת הדוחות נכשלה'); adm.rep = j;
+    }).catch(function (e) { adm.repErr = e.name === 'AbortError' ? 'הסקריפט לא הגיב.' : (e.message || 'שגיאה'); })
+      .then(function () { adm.repLoading = false; if (currentRoute().id === 'admin') rerender(); });
+  }
+  // מנהל → קבוצה: מנהל שייך לקבוצה של עצמו; משתמש בלי מנהל — "כללי"
+  function userGroup(u) { return u.role === 'admin' ? u.email : (u.manager || 'general'); }
+  function adminRepData() {
+    var d = adm.data, r = adm.rep, f = adm.repMgr || 'all';
+    var users = d.users.filter(function (u) { return f === 'all' || userGroup(u) === f; });
+    var emails = {}; users.forEach(function (u) { emails[u.email] = 1; });
+    var n = r.months.length, sg = [], lg = [];
+    for (var i = 0; i < n; i++) { sg.push(0); lg.push(0); }
+    Object.keys(r.events).forEach(function (e) {
+      if (f !== 'all' && !emails[e]) return;
+      r.events[e].s.forEach(function (v, i) { sg[i] += v; }); r.events[e].l.forEach(function (v, i) { lg[i] += v; });
+    });
+    var cut = Date.now() - 30 * 864e5;
+    var active = users.filter(function (u) { return u.last && new Date(u.last).getTime() >= cut; }).length;
+    var groups = [['general', 'כללי (בלי מנהל)']].concat(d.users.filter(function (u) { return u.role === 'admin'; }).map(function (a) { return [a.email, a.name || a.email]; }));
+    var byGroup = groups.map(function (g) {
+      var us = d.users.filter(function (u) { return userGroup(u) === g[0]; });
+      return [g[1], us.length, us.filter(function (u) { return u.last && new Date(u.last).getTime() >= cut; }).length, us.filter(function (u) { return !u.active; }).length];
+    });
+    return { users: users, active: active, sg: sg, lg: lg, groups: groups, byGroup: byGroup };
+  }
+  function repBars(months, a, b) {
+    var max = Math.max.apply(null, a.concat(b).concat([1])), W = 640, H = 180, pad = 26, bw = (W - pad) / months.length;
+    var y = function (v) { return H - 22 - (v / max) * (H - 40); };
+    var bars = months.map(function (m, i) {
+      var x0 = pad + i * bw + bw * 0.18, w = bw * 0.3;
+      return '<rect x="' + x0.toFixed(1) + '" y="' + y(a[i]).toFixed(1) + '" width="' + w.toFixed(1) + '" height="' + (H - 22 - y(a[i])).toFixed(1) + '" rx="2" class="rb-a"><title>' + repMonthLabel(m) + ': ' + a[i] + ' הרשמות</title></rect>' +
+        '<rect x="' + (x0 + w + 2).toFixed(1) + '" y="' + y(b[i]).toFixed(1) + '" width="' + w.toFixed(1) + '" height="' + (H - 22 - y(b[i])).toFixed(1) + '" rx="2" class="rb-b"><title>' + repMonthLabel(m) + ': ' + b[i] + ' כניסות</title></rect>' +
+        '<text x="' + (pad + i * bw + bw / 2).toFixed(1) + '" y="' + (H - 6) + '" class="rb-x">' + repMonthLabel(m) + '</text>';
+    }).join('');
+    return '<svg class="rep-bars" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="הרשמות וכניסות לפי חודש" direction="ltr">' +
+      '<line x1="' + pad + '" x2="' + W + '" y1="' + (H - 22) + '" y2="' + (H - 22) + '" class="rb-axis"/>' +
+      '<text x="2" y="' + (y(max) + 4).toFixed(1) + '" class="rb-y">' + max + '</text>' + bars + '</svg>' +
+      '<div class="rep-legend"><span><i class="rb-a"></i>הרשמות</span><span><i class="rb-b"></i>כניסות</span></div>';
+  }
+  function adminReportsHtml() {
+    var h = '<section class="card adm-sec" id="adm-reports"><div class="adm-head"><h2>דוחות</h2>';
+    if (!adm.rep && !adm.repLoading && !adm.repErr) adminRepLoad();
+    if (adm.repErr) return h + '</div><div class="error-box">' + esc(adm.repErr) + '</div><button type="button" class="btn btn-secondary btn-sm" data-action="adm-rep-reload">נסה שוב</button></section>';
+    if (!adm.rep) return h + '</div><p class="muted small">טוען דוחות…</p></section>';
+    var r = adm.rep, x = adminRepData(), last = r.months.length - 1, all = (adm.repMgr || 'all') === 'all';
+    var visM = 0, mkt = 0; Object.keys(r.visits).forEach(function (p) { visM += r.visits[p][last]; if (p === 'promo' || p === 'about') mkt += r.visits[p][last]; });
+    h += '<div class="row"><select id="adm-rep-mgr"><option value="all">כל המשתמשים</option>' + x.groups.map(function (g) { return '<option value="' + esc(g[0]) + '"' + (adm.repMgr === g[0] ? ' selected' : '') + '>' + esc(g[0] === 'general' ? g[1] : 'הקבוצה של ' + g[1]) + '</option>'; }).join('') + '</select>' +
+      '<button type="button" class="btn btn-secondary btn-sm" data-action="adm-rep-xlsx">' + icon('download', 16) + 'אקסל</button></div></div>';
+    var kpi = function (l, v, sub) { return '<div class="rep-kpi"><span class="muted small">' + l + '</span><b class="num">' + v + '</b>' + (sub ? '<span class="small muted">' + sub + '</span>' : '') + '</div>'; };
+    h += '<div class="rep-kpis">' + kpi('משתמשים', x.users.length) + kpi('פעילים ב-30 יום', x.active, x.users.length ? Math.round(x.active / x.users.length * 100) + '%' : '') +
+      kpi('הרשמות החודש', x.sg[last]) + kpi('כניסות החודש', x.lg[last]) +
+      (all ? kpi('ביקורים החודש', visM) + kpi('נרשמים ל-100 ביקורי שיווק', mkt ? (Math.round(x.sg[last] / mkt * 1000) / 10) : '—', 'דף שיווק + אודות') : '') + '</div>';
+    h += '<h3>הרשמות וכניסות — 12 חודשים</h3>' + repBars(r.months, x.sg, x.lg);
+    if (all) {
+      h += '<h3>ביקורים לפי דף</h3><div class="table-wrap"><table class="tbl"><thead><tr><th>דף</th><th>החודש</th><th>30 ימים</th><th>12 חודשים</th></tr></thead><tbody>' +
+        [['promo', 'דף שיווק'], ['about', 'אודות'], ['app', 'אפליקציה'], ['demo', 'הדגמה']].map(function (p) {
+          var a = r.visits[p[0]] || []; return '<tr><td>' + p[1] + '</td><td class="num">' + (a[last] || 0) + '</td><td class="num">' + (r.visits30[p[0]] || 0) + '</td><td class="num">' + a.reduce(function (s, v) { return s + v; }, 0) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+      h += '<h3>משתמשים לפי מנהל</h3><div class="table-wrap"><table class="tbl"><thead><tr><th>קבוצה</th><th>משתמשים</th><th>פעילים ב-30 יום</th><th>מושבתים</th></tr></thead><tbody>' +
+        x.byGroup.map(function (g) { return '<tr><td>' + esc(g[0]) + '</td><td class="num">' + g[1] + '</td><td class="num">' + g[2] + '</td><td class="num">' + g[3] + '</td></tr>'; }).join('') + '</tbody></table></div>';
+    }
+    return h + '<p class="hint">נכון ל-' + fmtDateTime(r.at) + ' · <button type="button" class="link-btn" data-action="adm-rep-reload">רענון</button></p></section>';
+  }
+  function adminRepXlsx() {
+    var r = adm.rep, x = adminRepData(), f = adm.repMgr || 'all';
+    var gName = f === 'all' ? 'כל המשתמשים' : ((x.groups.filter(function (g) { return g[0] === f; })[0] || [])[1] || f);
+    var sheets = [{ name: 'לפי חודש', title: 'הרשמות וכניסות — ' + gName, meta: [['הופק', fmtDateTime(nowIso())]],
+      cols: [{ label: 'חודש', w: 14 }, { label: 'הרשמות', type: 'num', w: 12 }, { label: 'כניסות', type: 'num', w: 12 }].concat(f === 'all' ? [{ label: 'ביקורי שיווק', type: 'num', w: 14 }, { label: 'ביקורי אודות', type: 'num', w: 14 }, { label: 'ביקורי אפליקציה', type: 'num', w: 16 }, { label: 'ביקורי הדגמה', type: 'num', w: 14 }] : []),
+      rows: r.months.map(function (m, i) { return [repMonthLabel(m), x.sg[i], x.lg[i]].concat(f === 'all' ? ['promo', 'about', 'app', 'demo'].map(function (p) { return (r.visits[p] || [])[i] || 0; }) : []); }) },
+      { name: 'משתמשים', title: 'משתמשים — ' + gName, cols: [{ label: 'שם', w: 18 }, { label: 'מייל', w: 28 }, { label: 'תפקיד', w: 10 }, { label: 'מנהל', w: 24 }, { label: 'נרשם', type: 'date', w: 12 }, { label: 'פעילות אחרונה', type: 'date', w: 14 }, { label: 'כניסות', type: 'num', w: 10 }, { label: 'פעיל', w: 8 }, { label: 'מאושר', w: 8 }],
+        rows: x.users.map(function (u) { return [u.name || '', u.email, ROLE_LABEL[u.role] || '', u.manager || 'כללי', u.registered ? u.registered.slice(0, 10) : '', u.last ? u.last.slice(0, 10) : '', u.count || 0, u.active ? 'כן' : 'לא', u.approved ? 'כן' : 'לא']; }) }];
+    if (f === 'all') sheets.push({ name: 'לפי מנהל', title: 'משתמשים לפי מנהל', cols: [{ label: 'קבוצה', w: 24 }, { label: 'משתמשים', type: 'num', w: 12 }, { label: 'פעילים ב-30 יום', type: 'num', w: 16 }, { label: 'מושבתים', type: 'num', w: 12 }], rows: x.byGroup });
+    downloadBlob(XLSX.build(sheets), 'HMP-ניהול-דוחות-' + fileStamp() + '.xlsx');
+    toast('הקובץ ירד למכשיר', 'ok');
+  }
+
+  // ---------- עורך ברירות מחדל (מסך ניהול) ----------
+  var DEF_LABEL = { categories: 'קטגוריות הוצאות', journalAreas: 'תחומי יומן', track: 'אחוזים ותוספות במסלולים', stages: 'לוח תשלומים — מסלולים 1–2', t3: 'לוח תשלומים — מסלול 3', scenarios: 'תרחישי סימולציה' };
+  function defPreview(k, v) {
+    if (k === 'categories' || k === 'journalAreas') return v.map(esc).join(' · ');
+    if (k === 'track') return TRACK_FIELDS.map(function (f) { return f[1] + ': <b class="num">' + v[f[0]] + '%</b>'; }).join(' · ');
+    if (k === 'stages' || k === 't3') return v.map(function (r) { return esc(r.name) + ' <span class="num">' + r.pct + '%</span>'; }).join(' · ');
+    if (k === 'scenarios') return v.map(function (r) { return esc(r.name); }).join(' · ');
+    return '';
+  }
+  function adminDefaultsHtml() {
+    var cd = (adm.data && adm.data.cfg && adm.data.cfg.defaults) || {};
+    return '<section class="card adm-sec"><h2>ברירות מחדל לפרויקטים חדשים</h2><p class="hint">חלות רק על פרויקט שנפתח מעכשיו (באשף). פרויקטים קיימים לא משתנים. תחומי היומן הם רשימת הצעות, ולכן מתעדכנים אצל כולם.</p><ul class="adm-defs">' +
+      Object.keys(DEF_LABEL).map(function (k) {
+        var custom = cd[k] != null, v = custom ? cd[k] : factoryDefault(k);
+        return '<li class="adm-def"><div><b>' + DEF_LABEL[k] + '</b> ' + (custom ? '<span class="badge info">מותאם</span>' : '<span class="badge">מקור</span>') +
+          '<div class="small muted adm-def-prev">' + defPreview(k, v) + '</div></div><div class="row">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="adm-def-edit" data-key="' + k + '">עריכה</button>' +
+          (custom ? '<button type="button" class="btn btn-ghost btn-sm" data-action="adm-def-reset" data-key="' + k + '">החזרה למקור</button>' : '') + '</div></li>';
+      }).join('') + '</ul></section>';
+  }
+  var defEdit = null; // {key, rows}
+  function defRowsHtml() {
+    var k = defEdit.key, L = defEdit.rows;
+    if (k === 'categories' || k === 'journalAreas') return '<div class="field wide"><label for="de-list">שורה לכל פריט</label><textarea id="de-list" rows="12">' + esc(L.join('\n')) + '</textarea></div>';
+    if (k === 'track') return TRACK_FIELDS.map(function (f) { return '<div class="field"><label for="de-' + f[0] + '">' + f[1] + '</label><div class="suffix-input"><input id="de-' + f[0] + '" type="number" step="0.1" min="0" max="100" value="' + esc(L[f[0]]) + '"><span>%</span></div></div>'; }).join('') +
+      '<p class="hint wide">חוק המכר מגביל את החלק הצמוד ל-40% מהמחיר, ואוסר הצמדה אחרי המסירה. האפליקציה לא אוכפת את זה כרגע — בדוק מול החוזה.</p>';
+    if (k === 'stages' || k === 't3') {
+      var sum = L.reduce(function (a, r) { return a + (C.num(r.pct) || 0); }, 0);
+      return '<div class="wide de-table"><div class="de-head"><span>שם אבן הדרך</span><span>אחוז</span><span>חודש מהחתימה</span><span></span></div>' + L.map(function (r, i) {
+        return '<div class="de-row"><input data-de="name" data-i="' + i + '" value="' + esc(r.name) + '" maxlength="60" aria-label="שם"><input data-de="pct" data-i="' + i + '" type="number" step="0.1" value="' + esc(r.pct) + '" aria-label="אחוז"><input data-de="month" data-i="' + i + '" type="number" min="0" max="120" value="' + esc(r.month) + '" aria-label="חודש">' +
+          '<button type="button" class="icon-btn" data-action="adm-de-del" data-i="' + i + '" aria-label="מחיקה">' + icon('trash', 16) + '</button></div>';
+      }).join('') + '<div class="de-foot"><button type="button" class="btn btn-ghost btn-sm" data-action="adm-de-add">' + icon('plus', 16) + 'הוספת שורה</button><span class="num ' + (Math.abs(sum - 100) > 0.01 ? 'danger-text' : 'ok-text') + '" id="de-sum">סה״כ ' + C.round2(sum) + '%</span></div></div>';
+    }
+    if (k === 'scenarios') {
+      return '<div class="wide de-table de-sc"><div class="de-head"><span>שם התרחיש</span><span>שנה 1</span><span>2</span><span>3</span><span>4</span><span>5</span><span></span></div>' + L.map(function (r, i) {
+        return '<div class="de-row"><input data-de="name" data-i="' + i + '" value="' + esc(r.name) + '" maxlength="60" aria-label="שם">' + [1, 2, 3, 4, 5].map(function (y) { return '<input data-de="y' + y + '" data-i="' + i + '" type="number" step="0.1" value="' + esc(r['y' + y]) + '" aria-label="שנה ' + y + '">'; }).join('') +
+          '<button type="button" class="icon-btn" data-action="adm-de-del" data-i="' + i + '" aria-label="מחיקה">' + icon('trash', 16) + '</button></div>';
+      }).join('') + '<div class="de-foot"><button type="button" class="btn btn-ghost btn-sm" data-action="adm-de-add">' + icon('plus', 16) + 'הוספת תרחיש</button><span class="small muted">שיעור עליית מדד שנתי ב-%. שנה ריקה — כמו השנה שלפניה.</span></div></div>';
+    }
+    return '';
+  }
+  function openDefEditor(k) {
+    var cd = (adm.data.cfg && adm.data.cfg.defaults) || {};
+    defEdit = { key: k, rows: clone(cd[k] != null ? cd[k] : factoryDefault(k)) };
+    form = { kind: 'adm-def', data: {} };
+    openModal(DEF_LABEL[k], '<div class="fields" id="de-body">' + defRowsHtml() + '</div><div class="error-box" id="m-err" hidden></div>' +
+      '<div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="adm-de-factory">טעינת המקור</button><button type="button" class="btn btn-ghost" data-action="modal-close">ביטול</button><button type="button" class="btn btn-primary" data-action="adm-de-save">שמירה</button></div>');
+  }
+  function defCollect() {
+    var k = defEdit.key;
+    if (k === 'categories' || k === 'journalAreas') { defEdit.rows = $('de-list').value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean); return; }
+    if (k === 'track') { TRACK_FIELDS.forEach(function (f) { defEdit.rows[f[0]] = $('de-' + f[0]).value; }); return; }
+    document.querySelectorAll('#de-body [data-de]').forEach(function (el) { defEdit.rows[+el.getAttribute('data-i')][el.getAttribute('data-de')] = el.value; });
+  }
+  function defRedraw() { $('de-body').innerHTML = defRowsHtml(); }
+  function defValidate() {
+    var k = defEdit.key, L = defEdit.rows, e = [];
+    if (k === 'categories' || k === 'journalAreas') { if (!L.length) e.push('צריך לפחות פריט אחד'); }
+    else if (k === 'track') TRACK_FIELDS.forEach(function (f) { var v = C.num(L[f[0]], NaN); if (!(v >= 0 && v <= 100)) e.push(f[1] + ': מספר בין 0 ל-100'); });
+    else if (k === 'stages' || k === 't3') {
+      if (!L.length) e.push('צריך לפחות אבן דרך אחת');
+      L.forEach(function (r, i) { if (!String(r.name).trim() || !(C.num(r.pct) > 0) || !(C.num(r.month, -1) >= 0)) e.push('שורה ' + (i + 1) + ': שם, אחוז חיובי וחודש'); });
+      var s = L.reduce(function (a, r) { return a + (C.num(r.pct) || 0); }, 0); if (Math.abs(s - 100) > 0.01) e.push('סך האחוזים צריך להיות 100% (כרגע ' + C.round2(s) + '%)');
+    } else if (k === 'scenarios') {
+      if (!L.length) e.push('צריך לפחות תרחיש אחד');
+      L.forEach(function (r, i) { if (!String(r.name).trim() || r.y1 === '' || !isFinite(C.num(r.y1, NaN))) e.push('תרחיש ' + (i + 1) + ': שם ושיעור לשנה 1'); });
+    }
+    return e;
+  }
+  function onDefAction(name, btn) {
+    if (!defEdit) return;
+    defCollect();
+    if (name === 'adm-de-add') {
+      if (defEdit.key === 'scenarios') defEdit.rows.push({ id: 's' + Date.now().toString(36), name: '', y1: '', y2: '', y3: '', y4: '', y5: '' });
+      else defEdit.rows.push({ name: '', pct: '', month: '' });
+      defRedraw(); return;
+    }
+    if (name === 'adm-de-del') { defEdit.rows.splice(+btn.getAttribute('data-i'), 1); defRedraw(); return; }
+    if (name === 'adm-de-factory') { defEdit.rows = clone(factoryDefault(defEdit.key)); defRedraw(); return; }
+    if (name === 'adm-de-save') {
+      var errs = defValidate(); if (errs.length) { showErrors('m-err', errs); return; }
+      var k = defEdit.key, v = defEdit.rows;
+      if (k === 'track') { var o = {}; TRACK_FIELDS.forEach(function (f) { o[f[0]] = C.num(v[f[0]]); }); v = o; }
+      if (k === 'stages' || k === 't3') v = v.map(function (r) { return { name: String(r.name).trim(), pct: C.num(r.pct), month: Math.round(C.num(r.month)) }; });
+      if (k === 'scenarios') v = v.map(function (r) { var o = { id: r.id, name: String(r.name).trim() }; for (var y = 1; y <= 5; y++) o['y' + y] = r['y' + y] === '' ? '' : C.num(r['y' + y]); return o; });
+      // זהה למקור → שומרים כ"מקור" (בלי התאמה)
+      var same = JSON.stringify(v) === JSON.stringify(k === 'scenarios' ? factoryDefault(k).map(function (r) { return { id: r.id, name: r.name, y1: r.y1, y2: r.y2, y3: r.y3, y4: r.y4, y5: r.y5 }; }) : factoryDefault(k));
+      closeModal(); defEdit = null;
+      adminOp({ op: 'defaults', key: k, value: same ? null : v }, 'ברירת המחדל נשמרה').then(refreshOwnDefaults);
+    }
+  }
+  // הבעלים: ברירות המחדל החדשות חלות מיד גם אצלו (למשל באשף)
+  function refreshOwnDefaults() { if (adm.data && adm.data.cfg) access.defaults = adm.data.cfg.defaults || {}; }
   function adminUser(email) { return (adm.data && adm.data.users.filter(function (u) { return u.email === email; })[0]) || null; }
   function onAdminChange(t) {
     var k = t.getAttribute('data-adm'), email = t.getAttribute('data-email');
@@ -771,7 +962,14 @@
   }
   function onAdminAction(name, btn) {
     var email = btn.getAttribute('data-email'), u;
+    if (/^adm-de-/.test(name)) return onDefAction(name, btn);
     switch (name) {
+      case 'adm-rep-reload': adm.rep = null; adm.repErr = ''; adminRepLoad(); rerender(); return;
+      case 'adm-rep-xlsx': try { adminRepXlsx(); } catch (e) { handleError(e); } return;
+      case 'adm-def-edit': openDefEditor(btn.getAttribute('data-key')); return;
+      case 'adm-def-reset':
+        if (!confirm('להחזיר את "' + DEF_LABEL[btn.getAttribute('data-key')] + '" לברירת המחדל המקורית?')) return;
+        adminOp({ op: 'defaults', key: btn.getAttribute('data-key'), value: null }, 'הוחזר למקור').then(refreshOwnDefaults); return;
       case 'adm-reload': adm.data = null; adm.err = ''; adminLoad(); rerender(); return;
       case 'adm-cache': adminOp({ op: 'cacheDays', days: Number($('adm-cache').value) }, 'נשמר'); return;
       case 'adm-decide': adminOp({ op: 'decide', email: email, approve: !!btn.getAttribute('data-ok') }, btn.getAttribute('data-ok') ? 'הבקשה אושרה ונשלח מייל' : 'הבקשה נדחתה'); return;
@@ -980,11 +1178,12 @@
     'baseIndex', 'baseIndexMonth', 'baseIndexLabel', 'exemptPct', 'linkedPct', 'indexRule', 'indexFloor', 'vatMode', 'vatRate'];
   function makeDraft() {
     var d = {};
-    KEYS.forEach(function (k) { d[k] = state.s[k] != null && state.s[k] !== '' ? state.s[k] : (C.DEFAULT_SETTINGS[k] || ''); });
-    d.stages = state.stages.length ? clone(state.stages) : clone(C.DEFAULT_STAGES).map(function (x) { x.indexExempt = 'auto'; return x; });
+    var tr = defOf('track');
+    KEYS.forEach(function (k) { d[k] = state.s[k] != null && state.s[k] !== '' ? state.s[k] : (tr[k] != null ? String(tr[k]) : (C.DEFAULT_SETTINGS[k] || '')); });
+    d.stages = state.stages.length ? clone(state.stages) : defOf('stages').map(function (x) { x.indexExempt = 'auto'; return x; });
     var t3 = null;
     try { t3 = state.s.t3Schedule ? JSON.parse(state.s.t3Schedule) : null; } catch (e) { t3 = null; }
-    d.t3 = t3 && t3.length ? t3 : clone(C.DEFAULT_T3);
+    d.t3 = t3 && t3.length ? t3 : defOf('t3');
     return d;
   }
   function draftList() { return String(draft.track) === '3' ? draft.t3 : draft.stages; }
@@ -1194,7 +1393,9 @@
     var payload = draftSettingsPayload();
     payload.setupComplete = 'true';
     if (!state.s.seenVersion) payload.seenVersion = APP_VERSION;
-    withSync(saveStages(draft.stages).then(function () { return saveSettings(payload); }), 'ההגדרות נשמרו')
+    var seedSc = customDefaults().scenarios && !state.scenarios.length ? defOf('scenarios') : null, tNow = nowIso();
+    withSync(saveStages(draft.stages).then(function () { return saveSettings(payload); })
+      .then(function () { return seedSc ? replaceRows('Scenarios', seedSc.map(function (x) { return { id: x.id, name: x.name, y1: x.y1, y2: x.y2, y3: x.y3, y4: x.y4, y5: x.y5, updatedAt: tNow }; })).then(loadScenarios) : null; }), 'ההגדרות נשמרו')
       .then(function () {
         logActivity('setup', 'Settings', 'track=' + draft.track);
         draft = null;
@@ -2797,7 +2998,7 @@
   }
   function areaList(extra) {
     var set = {};
-    JOURNAL_AREAS.concat(extra || []).forEach(function (a) { if (a) set[a] = 1; });
+    defOf('journalAreas').concat(extra || []).forEach(function (a) { if (a) set[a] = 1; });
     return Object.keys(set);
   }
   var jrFilter = { area: '', link: '' };
@@ -3322,6 +3523,8 @@
     if (t.hasAttribute('data-mf')) { if (form) onModalInput(t); return; }
     if (t.hasAttribute('data-adm')) { if (e.type === 'change') onAdminChange(t); return; }
     if (t.id === 'adm-q') { adm.q = t.value; rerender(); var qi = $('adm-q'); if (qi) { qi.focus(); qi.setSelectionRange(qi.value.length, qi.value.length); } return; }
+    if (t.id === 'adm-rep-mgr') { if (e.type === 'change') { adm.repMgr = t.value; rerender(); } return; }
+    if (t.hasAttribute('data-de')) { if (defEdit && t.getAttribute('data-de') === 'pct') { defCollect(); var sm = defEdit.rows.reduce(function (a, r) { return a + (C.num(r.pct) || 0); }, 0), se = $('de-sum'); if (se) { se.textContent = 'סה״כ ' + C.round2(sm) + '%'; se.className = 'num ' + (Math.abs(sm - 100) > 0.01 ? 'danger-text' : 'ok-text'); } } return; }
     if (t.id === 'adm-filter') { if (e.type === 'change') { adm.filter = t.value; rerender(); } return; }
     if (t.hasAttribute('data-cf')) {
       var ck = t.getAttribute('data-cf');
@@ -3413,8 +3616,8 @@
       case 'se-down': { var L2 = draftList(); if (i < L2.length - 1) { L2.splice(i + 1, 0, L2.splice(i, 1)[0]); softRerender(); } return; }
       case 'se-reset':
         if (!confirm('לטעון את לוח ברירת המחדל? השינויים בלוח יימחקו.')) return;
-        if (String(draft.track) === '3') draft.t3 = clone(C.DEFAULT_T3);
-        else draft.stages = clone(C.DEFAULT_STAGES).map(function (x) { x.indexExempt = 'auto'; return x; });
+        if (String(draft.track) === '3') draft.t3 = defOf('t3');
+        else draft.stages = defOf('stages').map(function (x) { x.indexExempt = 'auto'; return x; });
         softRerender(); return;
       case 'wiz-next': {
         var errs = wizValidate(wizardStep);
