@@ -10,7 +10,7 @@
   var FOLDER_MIME = 'application/vnd.google-apps.folder';
   var SHEET_MIME = 'application/vnd.google-apps.spreadsheet';
   var SCHEMA_VERSION = 1;
-  var APP_VERSION = '0.9.15';
+  var APP_VERSION = '0.9.16';
   var DEMO = !!window.HM_DEMO; // מצב הדגמה (index.html?demo=1) — נתונים לדוגמה בזיכרון
   // חידושים לכל גרסה (החדשה למעלה). מוצג פעם אחת למשתמש אחרי עדכון; מי שדילג רואה הכול מרוכז
   var WHATS_NEW = [
@@ -475,11 +475,10 @@
     }).then(function (f) {
       if (f) { root.appProperties = f.appProperties || meta.appProperties; root.name = f.name || root.name; root.parents = f.parents || root.parents; }
       if (state.projects.indexOf(root) < 0) state.projects.push(root);
-      // הגדרות שהיו שמורות בפרויקט (גרסאות קודמות) עוברות לקובץ המשתמש
-      if (!state.userFileId) {
-        var mig = {}; USER_KEYS.forEach(function (k) { if (state.s[k] != null && state.s[k] !== '' && (state.u[k] == null || state.u[k] === '')) mig[k] = state.s[k]; });
-        return saveUser(mig);
-      }
+      // הגדרות שהיו שמורות בפרויקט (גרסאות קודמות) עוברות לקובץ המשתמש — תמיד, גם אם הקובץ כבר נוצר
+      // (מתקן גם משתמשים שהקובץ שלהם נוצר ב-0.9.15 לפני ההעברה, עם "מה חדש" בלבד)
+      var mig = {}; USER_KEYS.forEach(function (k) { if (state.s[k] != null && state.s[k] !== '' && (state.u[k] == null || state.u[k] === '')) mig[k] = state.s[k]; });
+      if (Object.keys(mig).length) return saveUser(mig);
     }).catch(function () { /* לא חוסם את העבודה */ });
   }
   function switchProject(id) {
@@ -630,6 +629,7 @@
         applyAccess(res[0]);
         if (!access.allowed) { showAccessScreen(); return; }
         var proj = res[1];
+        if (!proj && access.role === 'admin') return enterNoProject();
         if (!proj) {
           $('create-name').textContent = state.user && state.user.given_name ? ', ' + state.user.given_name : '';
           show('screen-create');
@@ -772,7 +772,12 @@
     });
   }
   function featureOn(id) { return !(access.features && access.features[id] === false); }
-  function routeVisible(r) { return r.admin ? !!access.isOwner : (featureOn(r.id) || access.isOwner); }
+  function routeVisible(r) {
+    if (r.mgr) return access.role === 'admin';
+    if (r.admin) return !!access.isOwner;
+    if (state.noProject) return r.id === 'more' || r.id === 'info';
+    return featureOn(r.id) || access.isOwner;
+  }
   function applyAccess(a) {
     access = a || openAccess({});
     buildNav();
@@ -885,7 +890,9 @@
     h += '<div class="adm-inline"><label for="adm-cache">זמן אישור שמור במכשיר כשהסקריפט לא זמין</label><input id="adm-cache" type="number" min="1" max="30" value="' + cfg.cacheDays + '"> ימים ' +
       '<button type="button" class="btn btn-secondary btn-sm" data-action="adm-cache">שמירה</button></div>' +
       '<div class="adm-inline"><label for="adm-maxp">מספר פרויקטים פעילים לכל משתמש</label><input id="adm-maxp" type="number" min="1" max="20" value="' + (cfg.maxProjects || 2) + '"> ' +
-      '<button type="button" class="btn btn-secondary btn-sm" data-action="adm-maxp">שמירה</button></div></section>';
+      '<button type="button" class="btn btn-secondary btn-sm" data-action="adm-maxp">שמירה</button></div>' +
+      '<div class="adm-inline"><label for="adm-mginv">הזמנות במייל ביום לכל מנהל</label><input id="adm-mginv" type="number" min="0" max="50" value="' + (d.mgrInvites != null ? d.mgrInvites : 10) + '"> ' +
+      '<button type="button" class="btn btn-secondary btn-sm" data-action="adm-mginv">שמירה</button></div></section>';
     // בקשות
     h += '<section class="card adm-sec"><h2>בקשות גישה' + (pend.length ? ' <span class="badge warn num">' + pend.length + '</span>' : '') + '</h2>' +
       (pend.length ? '<ul class="adm-list">' + pend.map(function (q) {
@@ -1124,6 +1131,151 @@
   }
   // הבעלים: ברירות המחדל החדשות חלות מיד גם אצלו (למשל באשף)
   function refreshOwnDefaults() { if (adm.data && adm.data.cfg) access.defaults = adm.data.cfg.defaults || {}; }
+  // ---------- "הקבוצה שלי" — מסך מנהל (0.9.16) ----------
+  // רק נתוני פעילות של המשתמשים בקבוצה. כל פעולה נבדקת שוב בסקריפט (שייכות לקבוצה) ונרשמת ביומן הניהול.
+  var mg = { data: null, loading: false, err: '', q: '', rep: null, repLoading: false, repErr: '', busy: false };
+  // מנהל בלי פרויקט: נכנס ישר למסך הקבוצה
+  function enterNoProject() {
+    state.noProject = true; state.s = state.s || {};
+    return loadUser().then(function () {
+      renderUser(); buildNav();
+      $('view-sub').textContent = 'אין פרויקט · פתיחת פרויקט';
+      show('screen-app'); setSync('', 'מחובר');
+      logEvent('login');
+      ensureTermsRecorded();
+      if (!/^#\/(group|info|more)/.test(location.hash)) location.hash = '#/group';
+      route();
+    });
+  }
+  function mgrLoad() {
+    mg.loading = true; mg.err = '';
+    return secureCall({ event: 'mgr', op: 'get' }, 25000).then(function (j) {
+      if (j.legacy) throw new Error('הסקריפט עדיין בגרסה ישנה. פנה למנהל המערכת.');
+      if (!j.ok) throw new Error(j.error === 'forbidden' ? 'אין לך כרגע הרשאת מנהל.' : 'הטעינה נכשלה');
+      mg.data = j; mg.at = nowIso();
+    }).catch(function (e) { mg.err = e.name === 'AbortError' ? 'הסקריפט לא הגיב. נסה שוב.' : (e.message || 'שגיאה'); })
+      .then(function () { mg.loading = false; if (currentRoute().id === 'group') rerender(); });
+  }
+  function mgrOp(payload, okMsg) {
+    if (mg.busy) return Promise.resolve();
+    mg.busy = true; setSync('busy', 'שומר…'); payload.event = 'mgr';
+    return secureCall(payload, 25000).then(function (j) {
+      if (!j.ok) throw new Error({ exists: 'המייל כבר רשום במערכת. לשיוך משתמש קיים — פנה לבעלים.', email: 'מייל לא תקין', mail: 'שליחת המייל נכשלה', limit: 'הגעת למגבלת ההזמנות היומית', forbidden: 'אין הרשאה לפעולה הזו' }[j.error] || 'הפעולה נכשלה');
+      toast(j.warn === 'invite' ? 'המשתמש נוסף, אבל ההזמנה לא נשלחה (מגבלה יומית)' : okMsg, j.warn ? '' : 'ok');
+      return mgrLoad();
+    }).catch(function (e) { toast(e.message || 'הפעולה נכשלה', 'err'); if (currentRoute().id === 'group') rerender(); })
+      .then(function () { mg.busy = false; setSync('', 'מחובר'); });
+  }
+  function mgrRepLoad() {
+    mg.repLoading = true; mg.repErr = '';
+    return secureCall({ event: 'mgr', op: 'reports' }, 30000).then(function (j) { if (!j.ok) throw new Error('טעינת הדוח נכשלה'); mg.rep = j; })
+      .catch(function (e) { mg.repErr = e.message || 'שגיאה'; })
+      .then(function () { mg.repLoading = false; if (currentRoute().id === 'group') rerender(); });
+  }
+  function mgrView() {
+    if (access.role !== 'admin') return '<section class="card"><p>אין הרשאה.</p></section>';
+    if (!mg.data && !mg.loading && !mg.err) mgrLoad();
+    if (mg.err) return '<section class="card"><div class="error-box">' + esc(mg.err) + '</div><button type="button" class="btn btn-secondary" data-action="mg-reload">נסה שוב</button></section>';
+    if (!mg.data) return '<section class="card"><p class="muted">טוען את הקבוצה…</p></section>';
+    var d = mg.data, cut = Date.now() - 30 * 864e5, base = (d.appUrl || '').replace(/\/$/, '') + '/';
+    var active30 = d.users.filter(function (u) { return u.last && new Date(u.last).getTime() >= cut; }).length;
+    var h = '<div class="row between adm-top"><span class="muted small">נתונים נכון ל-' + fmtDateTime(mg.at) + '</span><button type="button" class="btn btn-ghost btn-sm" data-action="mg-reload">רענון</button></div>';
+    if (state.noProject) h += '<section class="card notice-card"><b>אין לך פרויקט באפליקציה</b><p class="small muted">כמנהל אפשר לעבוד רק עם הקבוצה. רוצה לנהל גם דירה משלך?</p><button type="button" class="btn btn-secondary btn-sm" data-action="proj-new">' + icon('plus', 16) + 'פתיחת פרויקט משלי</button></section>';
+    var kpi = function (l, v) { return '<div class="rep-kpi"><span class="muted small">' + l + '</span><b class="num">' + v + '</b></div>'; };
+    h += '<section class="card adm-sec"><h2>הקבוצה שלי</h2><div class="rep-kpis">' + kpi('משתמשים', d.users.length) + kpi('פעילים ב-30 יום', active30) + kpi('בקשות ממתינות', d.requests.length) + kpi('הזמנות שנותרו היום', d.invitesLeft + ' / ' + d.invitesLimit) + '</div>' +
+      (d.me.ref ? '<div class="small adm-ref">קישור ההזמנה שלך: <code dir="ltr">' + esc(base + '?ref=' + d.me.ref) + '</code> <button type="button" class="link-btn" data-action="adm-copy" data-text="' + esc(base + '?ref=' + d.me.ref) + '">העתקה</button>' +
+        '<div class="hint">מי שנרשם דרך הקישור משויך אליך. נתוני הפרויקט של המשתמשים לעולם לא גלויים לך — רק נתוני פעילות.</div></div>' : '') + '</section>';
+    h += '<section class="card adm-sec"><h2>בקשות גישה' + (d.requests.length ? ' <span class="badge warn num">' + d.requests.length + '</span>' : '') + '</h2>' +
+      (d.requests.length ? '<ul class="adm-list">' + d.requests.map(function (q) {
+        return '<li class="adm-row"><div><b>' + esc(q.name || q.email) + '</b> <span class="muted small">' + esc(q.email) + '</span><div class="small muted">' + fmtDateTime(q.at) + (q.referrer ? ' · ' + esc(q.referrer) : '') + '</div>' + (q.note ? '<div class="small">' + esc(q.note) + '</div>' : '') + '</div>' +
+          '<div class="row"><button type="button" class="btn btn-primary btn-sm" data-action="mg-decide" data-email="' + esc(q.email) + '" data-ok="1">אישור</button><button type="button" class="btn btn-ghost btn-sm" data-action="mg-decide" data-email="' + esc(q.email) + '" data-ok="">דחייה</button></div></li>';
+      }).join('') + '</ul>' : '<p class="muted small">אין בקשות שהגיעו דרך הקישור שלך.</p>') + '</section>';
+    var q = mg.q.toLowerCase(), list = d.users.filter(function (u) { return !q || (String(u.name) + ' ' + u.email).toLowerCase().indexOf(q) >= 0; });
+    h += '<section class="card adm-sec"><div class="adm-head"><h2>המשתמשים שלי <span class="muted small">(' + d.users.length + ')</span></h2><button type="button" class="btn btn-primary btn-sm" data-action="mg-add">' + icon('plus', 16) + 'הוספת משתמש</button></div>' +
+      '<div class="adm-filters"><input type="search" id="mg-q" placeholder="חיפוש שם או מייל" value="' + esc(mg.q) + '"></div><ul class="adm-users">' + (list.length ? list.map(function (u) {
+        var e = esc(u.email);
+        return '<li class="adm-user' + (u.active ? '' : ' off') + '"><div class="adm-u-main"><b>' + esc(u.name || '—') + '</b> <span class="muted small">' + e + '</span>' +
+          '<div class="small muted">' + (u.registered ? 'נרשם ' + fmtDateTime(u.registered).split(' ')[0] : 'טרם נרשם') + (u.last ? ' · פעילות ' + fmtDateTime(u.last) : '') + (u.count ? ' · ' + u.count + ' כניסות' : '') + (u.device ? ' · ' + esc(u.device) : '') + (u.projects !== '' && u.projects != null ? ' · ' + u.projects + ' פרויקטים' : '') + '</div>' +
+          (u.note ? '<div class="small">' + esc(u.note) + '</div>' : '') + '</div><div class="adm-u-ctl">' +
+          admSwitch('data-mg="active" data-email="' + e + '"', u.active, 'פעיל') + admSwitch('data-mg="approved" data-email="' + e + '"', u.approved, 'מאושר') +
+          '<span class="adm-u-btns"><button type="button" class="icon-btn" title="הערה" data-action="mg-note" data-email="' + e + '">' + icon('edit', 16) + '</button>' +
+          '<button type="button" class="icon-btn" title="שליחת הזמנה במייל" data-action="mg-invite" data-email="' + e + '">' + icon('mail', 16) + '</button>' +
+          '<button type="button" class="icon-btn" title="הוצאה מהקבוצה" data-action="mg-remove" data-email="' + e + '">' + icon('trash', 16) + '</button></span></div></li>';
+      }).join('') : '<li class="muted small">' + (d.users.length ? 'אין משתמשים תואמים.' : 'עדיין אין משתמשים בקבוצה. שלח את קישור ההזמנה שלך, או הוסף משתמש.') + '</li>') + '</ul></section>';
+    // דוח לקבוצה
+    h += '<section class="card adm-sec" id="mg-reports"><div class="adm-head"><h2>דוח הקבוצה</h2>' + (mg.rep ? '<button type="button" class="btn btn-secondary btn-sm" data-action="mg-xlsx">' + icon('download', 16) + 'אקסל</button>' : '') + '</div>';
+    if (!mg.rep && !mg.repLoading && !mg.repErr) mgrRepLoad();
+    if (mg.repErr) h += '<div class="error-box">' + esc(mg.repErr) + '</div>';
+    else if (!mg.rep) h += '<p class="muted small">טוען…</p>';
+    else {
+      var x = mgrRepSeries(), last = mg.rep.months.length - 1;
+      h += '<div class="rep-kpis">' + kpi('הרשמות החודש', x.sg[last]) + kpi('כניסות החודש', x.lg[last]) + '</div>' + repBars(mg.rep.months, x.sg, x.lg);
+    }
+    return h + '</section>';
+  }
+  function mgrRepSeries() {
+    var r = mg.rep, n = r.months.length, sg = [], lg = [], i;
+    for (i = 0; i < n; i++) { sg.push(0); lg.push(0); }
+    Object.keys(r.events).forEach(function (e) { r.events[e].s.forEach(function (v, k) { sg[k] += v; }); r.events[e].l.forEach(function (v, k) { lg[k] += v; }); });
+    return { sg: sg, lg: lg };
+  }
+  function mgrXlsx() {
+    var r = mg.rep, x = mgrRepSeries(), d = mg.data;
+    downloadBlob(XLSX.build([
+      { name: 'לפי חודש', title: 'הקבוצה של ' + (d.me.name || d.me.email), meta: [['הופק', fmtDateTime(nowIso())]], cols: [{ label: 'חודש', w: 14 }, { label: 'הרשמות', type: 'num', w: 12 }, { label: 'כניסות', type: 'num', w: 12 }],
+        rows: r.months.map(function (m, i) { return [repMonthLabel(m), x.sg[i], x.lg[i]]; }) },
+      { name: 'משתמשים', title: 'המשתמשים בקבוצה', cols: [{ label: 'שם', w: 18 }, { label: 'מייל', w: 28 }, { label: 'נרשם', type: 'date', w: 12 }, { label: 'פעילות אחרונה', type: 'date', w: 14 }, { label: 'כניסות', type: 'num', w: 10 }, { label: 'פרויקטים', type: 'num', w: 10 }, { label: 'פעיל', w: 8 }, { label: 'מאושר', w: 8 }],
+        rows: d.users.map(function (u) { return [u.name || '', u.email, u.registered ? u.registered.slice(0, 10) : '', u.last ? u.last.slice(0, 10) : '', u.count || 0, u.projects === '' ? '' : u.projects, u.active ? 'כן' : 'לא', u.approved ? 'כן' : 'לא']; }) }
+    ]), 'HMP-הקבוצה-שלי-' + fileStamp() + '.xlsx');
+    toast('הקובץ ירד למכשיר', 'ok');
+  }
+  function onMgrChange(t) {
+    var k = t.getAttribute('data-mg'), f = {}; f[k] = t.checked;
+    mgrOp({ op: 'user', email: t.getAttribute('data-email'), fields: f }, 'עודכן');
+  }
+  function onMgrAction(name, btn) {
+    var email = btn.getAttribute('data-email');
+    switch (name) {
+      case 'mg-reload': mg.data = null; mg.err = ''; mg.rep = null; mg.repErr = ''; mgrLoad(); rerender(); return;
+      case 'mg-xlsx': try { mgrXlsx(); } catch (e) { handleError(e); } return;
+      case 'mg-decide': mgrOp({ op: 'decide', email: email, approve: !!btn.getAttribute('data-ok') }, btn.getAttribute('data-ok') ? 'הבקשה אושרה ונשלח מייל' : 'הבקשה נדחתה'); return;
+      case 'mg-invite': if (!confirm('לשלוח הזמנה במייל ל-' + email + '?')) return; mgrOp({ op: 'invite', email: email }, 'ההזמנה נשלחה'); return;
+      case 'mg-remove':
+        if (!confirm('להוציא את ' + email + ' מהקבוצה שלך?\nהמשתמש ימשיך להשתמש באפליקציה כרגיל, בלי שיוך למנהל.')) return;
+        mgrOp({ op: 'remove', email: email }, 'הוצא מהקבוצה'); return;
+      case 'mg-note':
+        var u = (mg.data.users.filter(function (x) { return x.email === email; })[0]) || {};
+        form = { kind: 'mg-note', data: { email: email } };
+        openModal('הערה — ' + email, '<div class="fields"><div class="field wide"><label for="mn-note">הערה (גלויה גם לבעלים)</label><textarea id="mn-note" rows="3" maxlength="300">' + esc(u.note || '') + '</textarea></div></div>' +
+          '<div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="modal-close">ביטול</button><button type="button" class="btn btn-primary" data-action="mg-note-save">שמירה</button></div>');
+        return;
+      case 'mg-note-save': var em = form && form.data.email, nt = $('mn-note').value; closeModal(); mgrOp({ op: 'user', email: em, fields: { note: nt } }, 'נשמר'); return;
+      case 'mg-add':
+        form = { kind: 'mg-add', data: {} };
+        openModal('הוספת משתמש לקבוצה', '<div class="fields"><div class="field wide"><label for="ma-email">מייל <span class="req">*</span></label><input id="ma-email" type="email" dir="ltr" maxlength="120"></div>' +
+          '<div class="field wide"><label for="ma-name">שם</label><input id="ma-name" maxlength="80"></div>' +
+          '<label class="sim-check wide"><input type="checkbox" id="ma-inv" checked> שליחת הזמנה במייל (נותרו היום: ' + mg.data.invitesLeft + ')</label></div>' +
+          '<div class="error-box" id="m-err" hidden></div><div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="modal-close">ביטול</button><button type="button" class="btn btn-primary" data-action="mg-add-save">הוספה</button></div>');
+        return;
+      case 'mg-add-save':
+        var ae = $('ma-email').value.trim().toLowerCase();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(ae)) { showErrors('m-err', ['מייל לא תקין']); return; }
+        var p = { op: 'add', email: ae, name: $('ma-name').value.trim(), invite: $('ma-inv').checked }; closeModal();
+        mgrOp(p, p.invite ? 'המשתמש נוסף וההזמנה נשלחה' : 'המשתמש נוסף'); return;
+    }
+  }
+  // ---------- הורדת מנהל / מחיקת מנהל (מסך הבעלים) ----------
+  function openDemote(email, after) {
+    var admins = adm.data.users.filter(function (x) { return x.role === 'admin' && x.email !== email; });
+    var n = adm.data.users.filter(function (x) { return x.role !== 'admin' && x.manager === email; }).length;
+    form = { kind: 'adm-demote', data: { email: email, after: after } };
+    openModal(after.op === 'delUser' ? 'מחיקת מנהל' : 'הורדת מנהל לתפקיד ' + ROLE_LABEL[after.role],
+      '<p>ל-<b>' + esc(email) + '</b> יש <b>' + n + '</b> משתמשים בקבוצה. קישור ההזמנה שלו יפסיק לעבוד (ויחזור אם ימונה שוב). מה לעשות עם המשתמשים?</p>' +
+      '<label class="sim-check"><input type="radio" name="dm-mode" value="general" checked> להעביר ל"כללי" (בלי מנהל)</label>' +
+      (admins.length ? '<label class="sim-check"><input type="radio" name="dm-mode" value="move"> להעביר למנהל אחר: <select id="dm-to">' + admins.map(function (a) { return '<option value="' + esc(a.email) + '">' + esc(a.name || a.email) + '</option>'; }).join('') + '</select></label>' : '') +
+      '<label class="sim-check"><input type="radio" name="dm-mode" value="keep"> להשאיר משויכים אליו (רדומים — יחזרו אם ימונה שוב)</label>' +
+      '<div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="adm-demote-cancel">ביטול</button><button type="button" class="btn btn-primary" data-action="adm-demote-ok">אישור</button></div>');
+  }
   function adminUser(email) { return (adm.data && adm.data.users.filter(function (u) { return u.email === email; })[0]) || null; }
   function onAdminChange(t) {
     var k = t.getAttribute('data-adm'), email = t.getAttribute('data-email');
@@ -1135,7 +1287,8 @@
     }
     if (k === 'group') { adminOp({ op: 'group', key: t.getAttribute('data-key'), on: t.checked }, 'עודכן'); return; }
     if (k === 'feature') { adminOp({ op: 'feature', key: t.getAttribute('data-key'), on: t.checked }, t.checked ? 'הלשונית הופעלה' : 'הלשונית כובתה'); return; }
-    var f = {};
+    var f = {}, cu = adminUser(email);
+    if (k === 'role' && cu && cu.role === 'admin' && t.value !== 'admin') { openDemote(email, { op: 'user', role: t.value }); return; }
     if (k === 'role') f.role = t.value;
     if (k === 'manager') f.manager = t.value;
     if (k === 'active') f.active = t.checked;
@@ -1154,10 +1307,19 @@
         adminOp({ op: 'defaults', key: btn.getAttribute('data-key'), value: null }, 'הוחזר למקור').then(refreshOwnDefaults); return;
       case 'adm-reload': adm.data = null; adm.err = ''; adminLoad(); rerender(); return;
       case 'adm-cache': adminOp({ op: 'cacheDays', days: Number($('adm-cache').value) }, 'נשמר'); return;
+      case 'adm-mginv': adminOp({ op: 'mgrInvites', n: Number($('adm-mginv').value) }, 'נשמר'); return;
       case 'adm-maxp': adminOp({ op: 'maxProjects', n: Number($('adm-maxp').value) }, 'נשמר. יחול על המשתמשים בכניסה הבאה.'); return;
       case 'adm-mgr-pick': adm.mgr = btn.getAttribute('data-key'); adm.filter = 'all'; rerender(); var us = document.querySelector('.adm-users'); if (us) us.scrollIntoView({ block: 'start' }); return;
       case 'adm-decide': adminOp({ op: 'decide', email: email, approve: !!btn.getAttribute('data-ok') }, btn.getAttribute('data-ok') ? 'הבקשה אושרה ונשלח מייל' : 'הבקשה נדחתה'); return;
+      case 'adm-demote-cancel': closeModal(); rerender(); return;
+      case 'adm-demote-ok':
+        var dd = form.data, dmode = (document.querySelector('input[name=dm-mode]:checked') || {}).value || 'general', dto = $('dm-to') ? $('dm-to').value : '';
+        closeModal();
+        if (dd.after.op === 'delUser') adminOp({ op: 'delUser', email: dd.email, demote: { mode: dmode, to: dto } }, 'הוסר');
+        else adminOp({ op: 'user', email: dd.email, fields: { role: dd.after.role }, demote: { mode: dmode, to: dto } }, 'התפקיד עודכן');
+        return;
       case 'adm-del':
+        if ((adminUser(email) || {}).role === 'admin') { openDemote(email, { op: 'delUser' }); return; }
         if (!confirm('להסיר את ' + email + ' מרשימת המשתמשים?\nהנתונים שלו ב-Drive שלו לא נפגעים.')) return;
         adminOp({ op: 'delUser', email: email }, 'הוסר'); return;
       case 'adm-invite':
@@ -1297,6 +1459,7 @@
     { id: 'calculator', title: 'מחשבון מדד', icon: 'calc' },
     { id: 'simulation', title: 'סימולציית מדד לאבני דרך', navTitle: 'סימולציית מדד', short: 'סימולציה', icon: 'sim' },
     { id: 'settings', title: 'הגדרות', icon: 'settings' },
+    { id: 'group', title: 'הקבוצה שלי', icon: 'contacts', mgr: true },
     { id: 'admin', title: 'ניהול', icon: 'shield', admin: true },
     { id: 'info', title: 'אודות', icon: 'info', foot: true },
     { id: 'more', title: 'עוד', icon: 'menu', mobile: true, mobileOnly: true }
@@ -1312,7 +1475,9 @@
       return '<a href="#/' + r.id + '" data-route="' + r.id + '" title="' + r.title + (off ? ' (כבויה למשתמשים)' : '') + '"' + (off ? ' class="nav-off"' : '') + '>' + icon(r.icon) + '<span>' + (r.navTitle || r.title) + '</span></a>';
     }).join('');
     applyNavCollapsed();
-    $('bottomnav').innerHTML = ROUTES.filter(function (r) { return r.mobile; }).map(function (r) {
+    var bn = ROUTES.filter(function (r) { return r.mobile && routeVisible(r); });
+    if (state.noProject) bn = ROUTES.filter(function (r) { return r.mgr; }).concat(bn);
+    $('bottomnav').innerHTML = bn.map(function (r) {
       return '<a href="#/' + r.id + '" data-route="' + r.id + '">' + icon(r.icon) + '<span>' + (r.short || r.title) + '</span></a>';
     }).join('');
   }
@@ -1333,7 +1498,7 @@
   function route() {
     if ($('screen-app').hidden) return;
     var r = currentRoute();
-    if (!routeVisible(r)) { location.replace('#/dashboard'); return; }
+    if (!routeVisible(r)) { location.replace(state.noProject ? '#/group' : '#/dashboard'); return; }
     if (r.id !== lastRoute) {
       if (r.id === 'settings') draft = makeDraft();
       if (r.id === 'setup') startWizard();
@@ -1344,7 +1509,7 @@
       if (a.getAttribute('data-route') === (r.nav || r.id)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
     $('view-title').textContent = r.title;
-    $('view-sub').textContent = state.s.projectName || '';
+    $('view-sub').textContent = state.noProject ? 'אין פרויקט · פתיחת פרויקט' : (state.s.projectName || '');
     var view = $('view');
     if ($('modal').open) closeModal();
     view.innerHTML = (VIEWS[r.id] || placeholder)(r, routeParam);
@@ -1902,6 +2067,7 @@
     tasks: function () { return tasksView(); },
     category: function (r, param) { if (!isSetup()) return needSetupCard(); return categoryView(param); },
     admin: function () { return adminView(); },
+    group: function () { return mgrView(); },
     more: function () {
       var inst = '<li class="install-entry"' + (canInstall() ? '' : ' hidden') + '><a href="#" data-action="install">' + icon('download') + '<span>התקנת האפליקציה</span>' + icon('right', 16) + '</a></li>';
       return '<section class="card"><ul class="more-list">' + ROUTES.filter(function (r) { return !r.mobile && routeVisible(r); }).map(function (r) {
@@ -3748,6 +3914,8 @@
     if (t.hasAttribute('data-mf')) { if (form) onModalInput(t); return; }
     if (t.id === 'wiz-alerts') { if (draft) draft.alertsPopup = t.checked ? 'true' : 'false'; return; }
     if (t.id === 'set-alerts') { if (e.type === 'change') withSync(saveUser({ alertsPopup: t.checked ? 'true' : 'false' }), t.checked ? 'חלון ההתראות הופעל' : 'חלון ההתראות כובה').catch(handleError); return; }
+    if (t.hasAttribute('data-mg')) { if (e.type === 'change') onMgrChange(t); return; }
+    if (t.id === 'mg-q') { mg.q = t.value; rerender(); var mq = $('mg-q'); if (mq) { mq.focus(); mq.setSelectionRange(mq.value.length, mq.value.length); } return; }
     if (t.hasAttribute('data-adm')) { if (e.type === 'change') onAdminChange(t); return; }
     if (t.id === 'adm-q') { adm.q = t.value; rerender(); var qi = $('adm-q'); if (qi) { qi.focus(); qi.setSelectionRange(qi.value.length, qi.value.length); } return; }
     if (t.id === 'adm-rep-mgr') { if (e.type === 'change') { adm.repMgr = t.value; rerender(); } return; }
@@ -3819,6 +3987,7 @@
 
   function onAction(name, btn) {
     if (/^adm-/.test(name)) return onAdminAction(name, btn);
+    if (/^mg-/.test(name)) return onMgrAction(name, btn);
     if (/^proj-/.test(name)) return onProjAction(name, btn);
     if (name === 'banner-close') { if (access.banner) storeSet('bannerOff', access.banner.id); renderBanner(); return; }
     if (name === 'access-request') return sendAccessRequest(btn);
