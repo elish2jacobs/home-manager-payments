@@ -608,3 +608,9 @@ html.nav-collapsed .foot-links span{display:none}
 .de-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 @media (max-width:560px){.de-sc .de-head,.de-sc .de-row{grid-template-columns:1fr repeat(5,44px) 30px}.de-head,.de-row{grid-template-columns:1fr 62px 70px 30px}}
 #adm-reports .tbl th:not(:first-child),#adm-reports .tbl td.num{text-align:center}
+/* חלון התראות בפתיחה (0.9.14) */
+.badge.new{background:var(--brand-2);color:#fff}
+.alerts-old{margin-top:10px;font-size:14px}
+.alerts-old summary{cursor:pointer;color:var(--muted)}
+.alerts-old .alerts{opacity:.8;margin-top:6px}
+.wiz-alerts{margin-top:14px;align-items:flex-start;line-height:1.5}

@@ -10,10 +10,14 @@
   var FOLDER_MIME = 'application/vnd.google-apps.folder';
   var SHEET_MIME = 'application/vnd.google-apps.spreadsheet';
   var SCHEMA_VERSION = 1;
-  var APP_VERSION = '0.9.13';
+  var APP_VERSION = '0.9.14';
   var DEMO = !!window.HM_DEMO; // מצב הדגמה (index.html?demo=1) — נתונים לדוגמה בזיכרון
   // חידושים לכל גרסה (החדשה למעלה). מוצג פעם אחת למשתמש אחרי עדכון; מי שדילג רואה הכול מרוכז
   var WHATS_NEW = [
+    { v: '0.9.14', date: '2026-12', items: [
+      'חלון התראות בפתיחה: כשיש התראה חדשה (תשלום או משימה באיחור, דרישה פתוחה, משימה קרובה, חריגה מתקציב) — היא תקפוץ פעם אחת. מה שכבר ראית לא יקפוץ שוב, גם לא במכשיר אחר.',
+      'אפשר לכבות את החלון בהגדרות ← התראות.'
+    ] },
     { v: '0.9.12', date: '2026-12', items: [
       'תנאי השימוש ומדיניות הפרטיות עודכנו: הוספנו ניהול גישה למפעיל האפליקציה. נתוני הפרויקט שלך נשארים רק ב-Drive שלך, ואף אחד לא רואה אותם.',
       'הודעות מערכת: לפעמים יופיע למעלה באנר עם מידע חשוב (למשל על תחזוקה).'
@@ -481,7 +485,7 @@
       var termsAsked = ensureTermsRecorded();
       if (goSetup || !isSetup()) { startWizard(); location.hash = '#/setup'; }
       route();
-      if (!termsAsked) maybeShowWhatsNew();
+      if (!termsAsked) { maybeShowWhatsNew(); maybeShowAlerts(); }
     });
   }
   function isSetup() { return state.s.setupComplete === 'true'; }
@@ -1324,7 +1328,7 @@
       g('לוח תשלומים', row('אבני דרך', list.length) + row('סה״כ אחוזים', '<span class="' + (Math.abs(sp - 100) > 0.01 ? 'badge warn' : 'num') + '">' + C.fmtPct(sp) + '</span>') +
         row('תשלום ראשון', list[0] ? esc(list[0].name) + ' · ' + C.fmtPct(C.num(list[0].pct)) : '') + row('תשלום אחרון', list.length ? esc(list[list.length - 1].name) : '')) +
       g('תצוגה', row('סכומים', 'כולל מע״מ (' + esc(d.vatRate || '18') + '%) · אפשר לשנות בהגדרות')) +
-      '</div>';
+      '</div><label class="sim-check wiz-alerts"><input type="checkbox" id="wiz-alerts"' + (d.alertsPopup === 'false' ? '' : ' checked') + '> להציג חלון התראות בפתיחת האפליקציה — רק כשיש התראה חדשה (אפשר לשנות בהגדרות)</label>';
   }
   function wizardView() {
     var n = wizardStep;
@@ -1392,6 +1396,7 @@
     btn.disabled = true;
     var payload = draftSettingsPayload();
     payload.setupComplete = 'true';
+    payload.alertsPopup = draft.alertsPopup === 'false' ? 'false' : 'true';
     if (!state.s.seenVersion) payload.seenVersion = APP_VERSION;
     var seedSc = customDefaults().scenarios && !state.scenarios.length ? defOf('scenarios') : null, tNow = nowIso();
     withSync(saveStages(draft.stages).then(function () { return saveSettings(payload); })
@@ -1436,6 +1441,8 @@
       '<div class="error-box" id="err-contract" hidden></div>' +
       '<div class="row end"><button type="button" class="btn btn-primary" data-action="save-contract">שמירה</button></div></section>' +
 
+      '<section class="card" id="sec-alerts"><h2>התראות</h2><p class="hint">חלון שקופץ בפתיחת האפליקציה ומציג התראות חדשות: תשלומים ומשימות באיחור, דרישות פתוחות, משימות קרובות וחריגות מתקציב. קופץ רק כשיש משהו שעוד לא ראית.</p>' +
+      admSwitch('id="set-alerts"', state.s.alertsPopup !== 'false', 'חלון התראות בפתיחה') + '</section>' +
       '<section class="card" id="sec-display"><h2>תצוגת סכומים</h2><p class="hint">כל הסכומים מוזנים ונשמרים כולל מע״מ. כאן בוחרים רק איך להציג אותם.</p><div class="fields">' +
       field('vatMode', 'הצגת סכומים', { type: 'select', options: [['incl', 'כולל מע״מ'], ['excl', 'ללא מע״מ']] }) +
       field('vatRate', 'שיעור מע״מ (%)', { type: 'number', step: 'any', inputmode: 'decimal', min: 0 }) +
@@ -1791,15 +1798,7 @@
         kv('נותר לתשלום', '<b class="num">' + M(next.st.forecast - next.st.paid) + '</b>') +
         '<div class="row"><a class="btn btn-secondary btn-sm" href="#/stage/' + encodeURIComponent(next.stageId) + '">לפרטים</a></div></section>' :
         '<section class="card"><div class="empty">' + icon('check', 28) + '<b>כל התשלומים לקבלן שולמו</b></div></section>';
-      var alerts = [];
-      overdue.forEach(function (r) { alerts.push('<li><a href="#/stage/' + encodeURIComponent(r.stageId) + '"><span class="badge warn">באיחור</span> ' + esc(r.name) + ' · צפוי היה ב-' + C.fmtDate(r.date) + '</a></li>'); });
-      openReqs.filter(function (r) { return !r.st.overdue; }).forEach(function (r) { alerts.push('<li><a href="#/stage/' + encodeURIComponent(r.stageId) + '"><span class="badge info">דרישה פתוחה</span> ' + esc(r.name) + ' · ' + M(r.st.remaining) + '</a></li>'); });
-      state.tasks.filter(taskOverdue).forEach(function (t) { alerts.push('<li><a href="#/tasks"><span class="badge warn">משימה באיחור</span> ' + esc(t.title) + ' · יעד ' + C.fmtDate(t.dueDate) + '</a></li>'); });
-      var soon = C.isoDate(C.addMonths(new Date(), 0)); var in3 = new Date(); in3.setDate(in3.getDate() + 3); in3 = C.isoDate(in3);
-      state.tasks.filter(function (t) { return t.status !== 'done' && t.dueDate && t.dueDate >= soon && t.dueDate <= in3; }).forEach(function (t) { alerts.push('<li><a href="#/tasks"><span class="badge info">משימה קרובה</span> ' + esc(t.title) + ' · ' + C.fmtDate(t.dueDate) + '</a></li>'); });
-      state.categories.forEach(function (c) { var a = catAgg(c); if (a.over) alerts.push('<li><a href="#/category/' + encodeURIComponent(c.id) + '"><span class="badge warn">חריגה</span> ' + esc(c.name) + ' · ' + M(a.value - a.budget) + ' מעל התקציב</a></li>'); });
-      if (t1 && !s.baseIndex) alerts.push('<li><a href="#/settings"><span class="badge warn">חסר</span> מדד הבסיס לא הוזן</a></li>');
-      else if (t1 && state.cbs && !contractFactor()) alerts.push('<li><a href="#/settings"><span class="badge warn">חסר</span> חודש מדד הבסיס — נדרש להמרת מדדי הלמ״ס לבסיס החוזה</a></li>');
+      var alerts = computeAlerts().map(function (a) { return alertLi(a); });
       var indexCard = '';
       if (t1) {
         var lat = cbsLatest();
@@ -3187,6 +3186,49 @@
   var TASK_PRIO = [['low', 'נמוכה'], ['normal', 'רגילה'], ['high', 'גבוהה']];
   function loadTasks() { return readRows('Tasks').then(function (r) { state.tasks = r.filter(function (x) { return x.id; }); return state.tasks; }); }
   function tkById(id) { return state.tasks.filter(function (t) { return t.id === id; })[0]; }
+  // ---------- התראות (דשבורד + חלון בפתיחה) ----------
+  // לכל התראה מזהה קבוע (key): שינוי מצב → מזהה חדש → נחשב "חדש" בחלון הפתיחה
+  function computeAlerts() {
+    var s = state.s, rows = ledger(), out = [], t1 = String(s.track) === '1';
+    var add = function (key, level, badge, text, href) { out.push({ key: key, level: level, badge: badge, text: text, href: href }); };
+    rows.filter(function (r) { return r.st.overdue; }).forEach(function (r) { add('od:' + r.stageId, 'urgent', 'באיחור', r.name + ' · צפוי היה ב-' + C.fmtDate(r.date), '#/stage/' + encodeURIComponent(r.stageId)); });
+    rows.filter(function (r) { return (r.st.status === 'requested' || r.st.status === 'partial') && !r.st.overdue; }).forEach(function (r) { add('rq:' + r.stageId, 'soon', 'דרישה פתוחה', r.name + ' · ' + M(r.st.remaining), '#/stage/' + encodeURIComponent(r.stageId)); });
+    state.tasks.filter(taskOverdue).forEach(function (t) { add('to:' + t.id, 'urgent', 'משימה באיחור', t.title + ' · יעד ' + C.fmtDate(t.dueDate), '#/tasks'); });
+    var today = todayIso(), in3 = new Date(); in3.setDate(in3.getDate() + 3); in3 = C.isoDate(in3);
+    state.tasks.filter(function (t) { return t.status !== 'done' && t.dueDate && t.dueDate >= today && t.dueDate <= in3; }).forEach(function (t) { add('ts:' + t.id, 'soon', 'משימה קרובה', t.title + ' · ' + C.fmtDate(t.dueDate), '#/tasks'); });
+    state.categories.forEach(function (c) { var a = catAgg(c); if (a.over) add('ov:' + c.id, 'urgent', 'חריגה', c.name + ' · ' + M(a.value - a.budget) + ' מעל התקציב', '#/category/' + encodeURIComponent(c.id)); });
+    if (t1 && !s.baseIndex) add('mi:base', 'missing', 'חסר', 'מדד הבסיס לא הוזן', '#/settings');
+    else if (t1 && state.cbs && !contractFactor()) add('mi:month', 'missing', 'חסר', 'חודש מדד הבסיס — נדרש להמרת מדדי הלמ״ס לבסיס החוזה', '#/settings');
+    return out;
+  }
+  function alertLi(a, isNew) {
+    return '<li><a href="' + a.href + '"' + (isNew != null ? ' data-action="alerts-go"' : '') + '><span class="badge ' + (a.level === 'soon' ? 'info' : 'warn') + '">' + a.badge + '</span> ' + esc(a.text) + (isNew ? ' <span class="badge new">חדש</span>' : '') + '</a></li>';
+  }
+  function alertsSeen() { try { var v = JSON.parse(state.s.alertsSeen || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+  // חלון התראות בפתיחה: רק כשיש לפחות התראה אחת שלא נראתה
+  function maybeShowAlerts() {
+    if (DEMO || !isSetup() || state.s.alertsPopup === 'false' || $('modal').open || !$('screen-app') || $('screen-app').hidden) return;
+    var all = computeAlerts(); if (!all.length) return;
+    var seen = alertsSeen(), fresh = all.filter(function (a) { return seen.indexOf(a.key) < 0; });
+    if (!fresh.length) return;
+    var old = all.filter(function (a) { return seen.indexOf(a.key) >= 0; });
+    var order = { urgent: 0, missing: 1, soon: 2 };
+    fresh.sort(function (a, b) { return order[a.level] - order[b.level]; });
+    alertsShown = all.map(function (a) { return a.key; });
+    form = { kind: 'alerts', data: {} };
+    openModal(fresh.length === 1 ? 'התראה חדשה' : fresh.length + ' התראות חדשות',
+      '<ul class="alerts">' + fresh.map(function (a) { return alertLi(a, true); }).join('') + '</ul>' +
+      (old.length ? '<details class="alerts-old"><summary>עוד ' + old.length + ' התראות שכבר ראית</summary><ul class="alerts">' + old.map(function (a) { return alertLi(a, false); }).join('') + '</ul></details>' : '') +
+      '<p class="hint">החלון קופץ רק כשיש התראה חדשה. אפשר לכבות אותו בהגדרות.</p>' +
+      '<div class="modal-actions"><button type="button" class="btn btn-primary" data-action="alerts-ok">הבנתי</button></div>');
+  }
+  var alertsShown = null;
+  // נשמרים רק המזהים של ההתראות הפעילות — התראה שנפתרה וחוזרת תיחשב חדשה
+  function markAlertsSeen() {
+    if (!alertsShown) return;
+    var v = JSON.stringify(alertsShown); alertsShown = null;
+    if (v !== (state.s.alertsSeen || '')) saveSettings({ alertsSeen: v }).catch(function () {});
+  }
   function taskOverdue(t) { return t.status !== 'done' && t.dueDate && t.dueDate < todayIso(); }
   var tkShowDone = false;
   function tasksView() {
@@ -3521,6 +3563,8 @@
   function onInput(e) {
     var t = e.target;
     if (t.hasAttribute('data-mf')) { if (form) onModalInput(t); return; }
+    if (t.id === 'wiz-alerts') { if (draft) draft.alertsPopup = t.checked ? 'true' : 'false'; return; }
+    if (t.id === 'set-alerts') { if (e.type === 'change') withSync(saveSettings({ alertsPopup: t.checked ? 'true' : 'false' }), t.checked ? 'חלון ההתראות הופעל' : 'חלון ההתראות כובה').catch(handleError); return; }
     if (t.hasAttribute('data-adm')) { if (e.type === 'change') onAdminChange(t); return; }
     if (t.id === 'adm-q') { adm.q = t.value; rerender(); var qi = $('adm-q'); if (qi) { qi.focus(); qi.setSelectionRange(qi.value.length, qi.value.length); } return; }
     if (t.id === 'adm-rep-mgr') { if (e.type === 'change') { adm.repMgr = t.value; rerender(); } return; }
@@ -3593,6 +3637,8 @@
     if (/^adm-/.test(name)) return onAdminAction(name, btn);
     if (name === 'banner-close') { if (access.banner) storeSet('bannerOff', access.banner.id); renderBanner(); return; }
     if (name === 'access-request') return sendAccessRequest(btn);
+    if (name === 'alerts-ok') { closeModal(); return; }
+    if (name === 'alerts-go') { closeModal(); location.hash = btn.getAttribute('href'); return; }
     if (name === 'access-retry') { loading('בודק הרשאה…'); afterAuth(); return; }
     var i = +btn.getAttribute('data-i');
     switch (name) {
@@ -3826,6 +3872,7 @@
     captureRef();
     initPwa();
     $('modal').addEventListener('cancel', function (ev) { if (form && form.kind === 'terms') ev.preventDefault(); });
+    $('modal').addEventListener('close', markAlertsSeen); // כל סגירה של חלון ההתראות = נראו
     $('btn-retry').addEventListener('click', function () { location.reload(); });
     if (navigator.onLine === false) { show('screen-offline'); window.addEventListener('online', function () { location.reload(); }, { once: true }); return; }
     buildNav();
