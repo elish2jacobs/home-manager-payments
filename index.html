@@ -16,16 +16,16 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=0.9.14">
+  <link rel="stylesheet" href="styles.css?v=0.9.15">
   <script src="config.js"></script>
-  <script src="visit.js?v=0.9.14"></script>
+  <script src="visit.js?v=0.9.15"></script>
   <script>
     // מצב הדגמה (?demo=1): פרויקט לדוגמה בזיכרון, בלי Google ובלי שמירה
     (function () {
       var demo = /[?&]demo=1(&|#|$)/.test(location.search);
       window.HM_DEMO = demo;
       if (window.HMVisit) window.HMVisit(demo ? 'demo' : 'app');
-      if (demo) { document.write('<script src="demo/seed.js?v=0.9.14"><\/script><script src="demo/mock.js?v=0.9.14"><\/script>'); return; }
+      if (demo) { document.write('<script src="demo/seed.js?v=0.9.15"><\/script><script src="demo/mock.js?v=0.9.15"><\/script>'); return; }
       // יצאו מההדגמה בלי הכפתור — מנקים את החיבור המדומה
       try {
         if (sessionStorage.getItem('hmp.logged') === 'demo@example.com') { sessionStorage.removeItem('hmp.token'); sessionStorage.removeItem('hmp.logged'); }
@@ -34,8 +34,8 @@
       var g = document.createElement('script'); g.src = 'https://accounts.google.com/gsi/client'; g.async = true; document.head.appendChild(g);
     })();
   </script>
-  <script src="calc.js?v=0.9.14" defer></script>
-  <script src="app.js?v=0.9.14" defer></script>
+  <script src="calc.js?v=0.9.15" defer></script>
+  <script src="app.js?v=0.9.15" defer></script>
 </head>
 <body>
 
@@ -139,7 +139,7 @@
       <header class="topbar">
         <div>
           <h1 id="view-title">דשבורד</h1>
-          <div class="muted small" id="view-sub"></div>
+          <button type="button" class="proj-switch" id="view-sub" data-action="proj-menu" title="החלפת פרויקט"></button>
         </div>
         <div class="topbar-actions">
           <span class="sync" id="sync-state" title="מצב שמירה"></span>

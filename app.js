@@ -10,10 +10,15 @@
   var FOLDER_MIME = 'application/vnd.google-apps.folder';
   var SHEET_MIME = 'application/vnd.google-apps.spreadsheet';
   var SCHEMA_VERSION = 1;
-  var APP_VERSION = '0.9.14';
+  var APP_VERSION = '0.9.15';
   var DEMO = !!window.HM_DEMO; // מצב הדגמה (index.html?demo=1) — נתונים לדוגמה בזיכרון
   // חידושים לכל גרסה (החדשה למעלה). מוצג פעם אחת למשתמש אחרי עדכון; מי שדילג רואה הכול מרוכז
   var WHATS_NEW = [
+    { v: '0.9.15', date: '2026-12', items: [
+      'כמה פרויקטים: לחיצה על שם הפרויקט (מתחת לכותרת) פותחת את רשימת הפרויקטים שלך, ומשם אפשר לעבור ביניהם או לפתוח פרויקט חדש.',
+      'בהגדרות ← פרויקטים: העברה לארכיון, שחזור, מחיקה ואיפוס הפרויקט הנוכחי.',
+      'ב-Drive: כל הפרויקטים מרוכזים עכשיו בתיקייה אחת, "פרויקט הבית שלי". הסידור נעשה אוטומטית, והקישורים הקיימים ממשיכים לעבוד.'
+    ] },
     { v: '0.9.14', date: '2026-12', items: [
       'חלון התראות בפתיחה: כשיש התראה חדשה (תשלום או משימה באיחור, דרישה פתוחה, משימה קרובה, חריגה מתקציב) — היא תקפוץ פעם אחת. מה שכבר ראית לא יקפוץ שוב, גם לא במכשיר אחר.',
       'אפשר לכבות את החלון בהגדרות ← התראות.'
@@ -393,20 +398,186 @@
   }
 
   // ---------- פרויקט ----------
+  // ---------- פרויקטים (0.9.15) ----------
+  // מבנה ב-Drive: תיקייה ראשית (hmRole=main) ובה קובץ "הגדרות משתמש" (hmRole=user) ותיקייה לכל פרויקט (hmRole=root).
+  // הגילוי לפי תגיות נסתרות (appProperties) בקריאה אחת — לא לפי שמות, כך שהזזה או שינוי שם ב-Drive לא שוברים כלום.
+  var MAIN_NAME = 'פרויקט הבית שלי', USER_FILE = 'הגדרות משתמש – הבית שלי';
+  var USER_KEYS = ['termsAccepted', 'termsVersion', 'termsAcceptedAt', 'seenVersion', 'alertsPopup'];
+  var ARCH_PREFIX = 'ארכיון – ';
+  function projKey() { return 'proj.' + ((state.user && state.user.email) || ''); }
+  function propsOf(f) { return (f && f.appProperties) || {}; }
+  function isArchived(f) { return propsOf(f).hmArchived === '1'; }
+  function activeProjects() { return state.projects.filter(function (f) { return !isArchived(f); }); }
+  function maxProjects() { return Math.max(1, Number(access.maxProjects) || 2); }
+  function projName(f) { return propsOf(f).hmName || String(f.name || '').replace(ARCH_PREFIX, '') || 'פרויקט'; }
   function findProject() {
-    return driveList("appProperties has { key='hmRole' and value='root' } and mimeType='" + FOLDER_MIME + "' and trashed=false")
-      .then(function (folders) {
-        if (!folders.length) return null;
-        var root = folders[0];
+    var q = "(appProperties has { key='hmRole' and value='root' } or appProperties has { key='hmRole' and value='main' } or appProperties has { key='hmRole' and value='user' }) and trashed=false";
+    return api(DRIVE + '/files?spaces=drive&pageSize=100&q=' + encodeURIComponent(q) + '&fields=' + encodeURIComponent('files(id,name,webViewLink,appProperties,parents,createdTime,mimeType)'))
+      .then(function (r) {
+        var all = r.files || [];
+        var role = function (x) { return propsOf(x).hmRole; };
+        state.mainId = (all.filter(function (x) { return role(x) === 'main'; })[0] || {}).id || '';
+        state.userFileId = (all.filter(function (x) { return role(x) === 'user'; })[0] || {}).id || '';
+        state.projects = all.filter(function (x) { return role(x) === 'root' && (!x.mimeType || x.mimeType === FOLDER_MIME); });
+        var act = activeProjects();
+        if (!act.length) return null;
+        var want = storeGet(projKey());
+        var root = act.filter(function (x) { return x.id === want; })[0] ||
+          act.slice().sort(function (a, b) { return String(propsOf(b).hmOpened || b.createdTime || '').localeCompare(String(propsOf(a).hmOpened || a.createdTime || '')); })[0];
+        var sid = propsOf(root).hmSheet;
+        if (sid) return { root: root, sheet: { id: sid, webViewLink: 'https://docs.google.com/spreadsheets/d/' + sid + '/edit' }, fromTag: true };
         return driveList("'" + root.id + "' in parents and appProperties has { key='hmRole' and value='data' } and trashed=false")
           .then(function (files) { return { root: root, sheet: files[0] || null }; });
       });
   }
+  function ensureMain() {
+    if (state.mainId) return Promise.resolve(state.mainId);
+    return driveCreate({ name: MAIN_NAME, mimeType: FOLDER_MIME, appProperties: { hmApp: 'hmp', hmRole: 'main' } }).then(function (f) { state.mainId = f.id; return f.id; });
+  }
+  function driveUpdate(id, meta, params) {
+    return api(DRIVE + '/files/' + id + '?fields=id,name,appProperties,parents' + (params || ''), { method: 'PATCH', body: meta });
+  }
+  // ---- הגדרות משתמש (קובץ JSON קטן, נטען במקביל לנתוני הפרויקט ונשמר גם במכשיר) ----
+  function uKey() { return 'u.' + ((state.user && state.user.email) || ''); }
+  function loadUser() {
+    try { state.u = JSON.parse(storeGet(uKey()) || '{}') || {}; } catch (e) { state.u = {}; }
+    if (!state.userFileId || DEMO) return Promise.resolve();
+    return api(DRIVE + '/files/' + state.userFileId + '?alt=media').then(function (j) {
+      if (j && typeof j === 'object') { state.u = j; storeSet(uKey(), JSON.stringify(j)); }
+    }).catch(function () { /* נשארים עם העותק שבמכשיר */ });
+  }
+  function uval(k) { return state.u && state.u[k] != null && state.u[k] !== '' ? state.u[k] : state.s[k]; }
+  var userChain = Promise.resolve();
+  function saveUser(obj) {
+    Object.keys(obj).forEach(function (k) { state.u[k] = obj[k] == null ? '' : String(obj[k]); });
+    storeSet(uKey(), JSON.stringify(state.u));
+    if (DEMO) return Promise.resolve();
+    userChain = userChain.catch(function () {}).then(function () {
+      var body = JSON.stringify(state.u);
+      var ensure = state.userFileId ? Promise.resolve(state.userFileId) : ensureMain().then(function (mid) {
+        return driveCreate({ name: USER_FILE, mimeType: 'application/json', parents: [mid], appProperties: { hmApp: 'hmp', hmRole: 'user' } }).then(function (f) { state.userFileId = f.id; return f.id; });
+      });
+      return ensure.then(function (id) { return api('https://www.googleapis.com/upload/drive/v3/files/' + id + '?uploadType=media', { method: 'PATCH', body: body }); });
+    });
+    return userChain;
+  }
+  // ---- אחרי פתיחה (ברקע): מעבר למבנה החדש, תגיות לרשימה מהירה, והעברת הגדרות משתמש ----
+  function syncProjectMeta() {
+    if (DEMO || !state.rootId) return Promise.resolve();
+    var root = state.projects.filter(function (f) { return f.id === state.rootId; })[0] || { id: state.rootId, appProperties: {}, parents: [] };
+    var p = propsOf(root), s = state.s;
+    var name = String(s.projectName || p.hmName || 'פרויקט חדש').slice(0, 40);
+    var meta = { appProperties: { hmName: name, hmContractor: String(s.contractor || '').slice(0, 40), hmTrack: String(s.track || ''), hmOpened: nowIso(), hmSheet: state.sheetId } };
+    if (!isArchived(root) && root.name !== name) meta.name = name;
+    return ensureMain().then(function (mid) {
+      var move = root.parents && root.parents.length && root.parents.indexOf(mid) < 0 ? '&addParents=' + mid + '&removeParents=' + root.parents.join(',') : '';
+      return driveUpdate(root.id, meta, move);
+    }).then(function (f) {
+      if (f) { root.appProperties = f.appProperties || meta.appProperties; root.name = f.name || root.name; root.parents = f.parents || root.parents; }
+      if (state.projects.indexOf(root) < 0) state.projects.push(root);
+      // הגדרות שהיו שמורות בפרויקט (גרסאות קודמות) עוברות לקובץ המשתמש
+      if (!state.userFileId) {
+        var mig = {}; USER_KEYS.forEach(function (k) { if (state.s[k] != null && state.s[k] !== '' && (state.u[k] == null || state.u[k] === '')) mig[k] = state.s[k]; });
+        return saveUser(mig);
+      }
+    }).catch(function () { /* לא חוסם את העבודה */ });
+  }
+  function switchProject(id) {
+    storeSet(projKey(), id);
+    location.hash = '#/dashboard';
+    location.reload();
+  }
+  function newProject() {
+    if (activeProjects().length >= maxProjects()) { toast('הגעת למגבלה של ' + maxProjects() + ' פרויקטים פעילים. אפשר להעביר פרויקט לארכיון.', 'err'); return Promise.resolve(); }
+    loading('יוצר פרויקט חדש ב-Drive…');
+    return createProject().then(function (proj) { storeSet(projKey(), proj.root.id); location.hash = '#/setup'; location.reload(); }).catch(handleError);
+  }
+  function setArchived(f, on) {
+    var nm = projName(f);
+    return driveUpdate(f.id, { name: on ? ARCH_PREFIX + nm : nm, appProperties: { hmArchived: on ? '1' : null, hmName: nm } }).then(function (r) {
+      f.appProperties = r.appProperties || {}; f.name = r.name;
+    });
+  }
+  function trashProject(f) { return driveUpdate(f.id, { trashed: true }).then(function () { state.projects = state.projects.filter(function (x) { return x.id !== f.id; }); }); }
+  function projectById(id) { return state.projects.filter(function (f) { return f.id === id; })[0]; }
+  function projMenu() {
+    if (DEMO) { toast('בהדגמה יש פרויקט אחד בלבד.', ''); return; }
+    var act = activeProjects(), arch = state.projects.length - act.length, full = act.length >= maxProjects();
+    form = { kind: 'proj-menu', data: {} };
+    openModal('הפרויקטים שלי', '<ul class="proj-list">' + act.map(function (f) {
+      var cur = f.id === state.rootId;
+      return '<li><button type="button" class="proj-item' + (cur ? ' cur' : '') + '" data-action="proj-open" data-id="' + esc(f.id) + '"' + (cur ? ' disabled' : '') + '>' + icon('home', 18) +
+        '<span><b>' + esc(cur ? (state.s.projectName || projName(f)) : projName(f)) + '</b>' + (propsOf(f).hmContractor ? '<small>' + esc(propsOf(f).hmContractor) + '</small>' : '') + '</span>' + (cur ? '<span class="badge ok">פתוח</span>' : '') + '</button></li>';
+    }).join('') + '</ul>' +
+      '<div class="modal-actions proj-menu-actions"><button type="button" class="btn btn-ghost" data-action="proj-manage">ניהול פרויקטים' + (arch ? ' (' + arch + ' בארכיון)' : '') + '</button>' +
+      '<button type="button" class="btn btn-primary" data-action="proj-new"' + (full ? ' disabled title="הגעת למגבלה"' : '') + '>' + icon('plus', 16) + 'פרויקט חדש</button></div>' +
+      (full ? '<p class="hint">אפשר עד ' + maxProjects() + ' פרויקטים פעילים. כדי לפתוח חדש, העבר פרויקט לארכיון.</p>' : ''));
+  }
+  function projectsSection() {
+    if (DEMO) return '';
+    var act = activeProjects(), arch = state.projects.filter(isArchived), full = act.length >= maxProjects();
+    var row = function (f, archived) {
+      var cur = f.id === state.rootId, p = propsOf(f);
+      return '<li class="adm-row proj-row"><div><b>' + esc(cur ? (state.s.projectName || projName(f)) : projName(f)) + '</b> ' + (cur ? '<span class="badge ok">פתוח עכשיו</span>' : '') +
+        '<div class="small muted">' + [p.hmContractor, p.hmTrack ? 'מסלול ' + p.hmTrack : '', f.createdTime ? 'נוצר ' + C.fmtDate(String(f.createdTime).slice(0, 10)) : '', p.hmOpened && !cur ? 'נפתח ' + C.fmtDate(String(p.hmOpened).slice(0, 10)) : ''].filter(Boolean).map(esc).join(' · ') + '</div></div><div class="row">' +
+        (archived ? '<button type="button" class="btn btn-secondary btn-sm" data-action="proj-restore" data-id="' + esc(f.id) + '"' + (full ? ' disabled title="הגעת למגבלה"' : '') + '>שחזור</button>' +
+          (f.webViewLink ? '<a class="btn btn-ghost btn-sm" href="' + esc(f.webViewLink) + '" target="_blank" rel="noopener">ב-Drive</a>' : '')
+          : (cur ? '' : '<button type="button" class="btn btn-secondary btn-sm" data-action="proj-open" data-id="' + esc(f.id) + '">פתיחה</button>') +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="proj-archive" data-id="' + esc(f.id) + '">לארכיון</button>') +
+        '<button type="button" class="icon-btn" title="מחיקה" data-action="proj-delete" data-id="' + esc(f.id) + '">' + icon('trash', 16) + '</button></div></li>';
+    };
+    return '<section class="card" id="sec-projects"><div class="adm-head"><h2>פרויקטים</h2><button type="button" class="btn btn-primary btn-sm" data-action="proj-new"' + (full ? ' disabled' : '') + '>' + icon('plus', 16) + 'פרויקט חדש</button></div>' +
+      '<p class="hint">' + act.length + ' מתוך ' + maxProjects() + ' פרויקטים פעילים. פרויקט בארכיון לא נספר. מחיקה מעבירה לסל של Drive (אפשר לשחזר משם 30 יום).</p>' +
+      '<ul class="adm-list">' + act.map(function (f) { return row(f, false); }).join('') + '</ul>' +
+      (arch.length ? '<h3>ארכיון</h3><ul class="adm-list">' + arch.map(function (f) { return row(f, true); }).join('') + '</ul>' : '') +
+      '<div class="danger-zone"><b>איפוס הפרויקט הנוכחי</b><p class="small muted">מתחילים מחדש עם פרויקט ריק והאשף. הנתונים הנוכחיים נשמרים בארכיון או עוברים לסל.</p><button type="button" class="btn btn-danger btn-sm" data-action="proj-reset">איפוס…</button></div></section>';
+  }
+  function confirmTyped(title, html, word, action, extra) {
+    form = { kind: 'proj-confirm', data: extra || {} };
+    openModal(title, html + '<div class="field wide"><label for="pc-word">לאישור, הקלד/י <b>' + word + '</b></label><input id="pc-word" autocomplete="off"></div><div class="error-box" id="m-err" hidden></div>' +
+      '<div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="modal-close">ביטול</button><button type="button" class="btn btn-danger" data-action="' + action + '" data-word="' + word + '">אישור</button></div>');
+  }
+  function onProjAction(name, btn) {
+    var id = btn.getAttribute('data-id'), f = id ? projectById(id) : null;
+    switch (name) {
+      case 'proj-menu': projMenu(); return;
+      case 'proj-manage': closeModal(); location.hash = '#/settings'; setTimeout(function () { var el = $('sec-projects'); if (el) el.scrollIntoView({ block: 'start' }); }, 150); return;
+      case 'proj-open': closeModal(); loading('פותח את הפרויקט…'); switchProject(id); return;
+      case 'proj-new': closeModal(); newProject(); return;
+      case 'proj-archive':
+        if (!f || !confirm('להעביר את "' + projName(f) + '" לארכיון?\nהנתונים נשארים ב-Drive, ואפשר לשחזר בכל עת.')) return;
+        withSync(setArchived(f, true), 'הועבר לארכיון').then(function () { if (f.id === state.rootId) { storeSet(projKey(), null); location.reload(); } else rerender(); }).catch(handleError); return;
+      case 'proj-restore':
+        if (!f) return;
+        if (activeProjects().length >= maxProjects()) { toast('הגעת למגבלה של ' + maxProjects() + ' פרויקטים פעילים.', 'err'); return; }
+        withSync(setArchived(f, false), 'הפרויקט שוחזר').then(rerender).catch(handleError); return;
+      case 'proj-delete':
+        if (!f) return;
+        confirmTyped('מחיקת פרויקט', '<p>הפרויקט <b>' + esc(f.id === state.rootId ? (state.s.projectName || projName(f)) : projName(f)) + '</b> יעבור לסל של Google Drive, כולל כל המסמכים שבו. אפשר לשחזר אותו משם עד 30 יום.</p>', 'מחק', 'proj-delete-ok', { id: id }); return;
+      case 'proj-delete-ok':
+        if ($('pc-word').value.trim() !== btn.getAttribute('data-word')) { showErrors('m-err', ['המילה לא תואמת']); return; }
+        f = projectById(form.data.id); closeModal(); if (!f) return;
+        withSync(trashProject(f), 'הפרויקט הועבר לסל').then(function () { if (f.id === state.rootId) { storeSet(projKey(), null); location.reload(); } else rerender(); }).catch(handleError); return;
+      case 'proj-reset':
+        confirmTyped('איפוס הפרויקט הנוכחי', '<p>ייפתח פרויקט ריק חדש עם האשף. מה לעשות בנתונים הנוכחיים?</p>' +
+          '<label class="sim-check"><input type="radio" name="pr-mode" value="archive" checked> לשמור עותק בארכיון (מומלץ)</label>' +
+          '<label class="sim-check"><input type="radio" name="pr-mode" value="trash"> להעביר לסל של Drive</label>', 'אפס', 'proj-reset-ok'); return;
+      case 'proj-reset-ok':
+        if ($('pc-word').value.trim() !== btn.getAttribute('data-word')) { showErrors('m-err', ['המילה לא תואמת']); return; }
+        var mode = (document.querySelector('input[name=pr-mode]:checked') || {}).value, cur = projectById(state.rootId) || { id: state.rootId, appProperties: {} };
+        closeModal(); loading('מאפס…');
+        (mode === 'trash' ? trashProject(cur) : setArchived(cur, true))
+          .then(function () { state.projects = state.projects.filter(function (x) { return x.id !== cur.id || mode !== 'trash'; }); return createProject(); })
+          .then(function (proj) { storeSet(projKey(), proj.root.id); location.hash = '#/setup'; location.reload(); })
+          .catch(function (e) { handleError(e); location.reload(); });
+        return;
+    }
+  }
   function createProject() {
     var root;
-    return driveCreate({ name: ROOT_NAME, mimeType: FOLDER_MIME, appProperties: { hmApp: 'hmp', hmRole: 'root' } })
+    return ensureMain().then(function (mid) { return driveCreate({ name: 'פרויקט חדש', mimeType: FOLDER_MIME, parents: [mid], appProperties: { hmApp: 'hmp', hmRole: 'root' } }); })
       .then(function (r) {
-        root = r;
+        root = r; r.parents = [state.mainId]; r.appProperties = { hmApp: 'hmp', hmRole: 'root' }; state.projects.push(r);
         return SUBFOLDERS.reduce(function (p, name, i) {
           return p.then(function () { return driveCreate({ name: name, mimeType: FOLDER_MIME, parents: [root.id], appProperties: { hmApp: 'hmp', hmRole: 'sub' + (i + 1) } }); });
         }, Promise.resolve());
@@ -476,7 +647,7 @@
     state.rootId = proj.root.id; state.rootLink = proj.root.webViewLink;
     state.sheetId = proj.sheet.id; state.sheetLink = proj.sheet.webViewLink;
     loading('טוען נתונים…');
-    return ensureHeaders().then(function () { return Promise.all([loadSettings(), loadStages(), loadRequests(), loadPayments(), loadCbs(), loadScenarios(), loadExpenses(), loadDocs(), loadJournal(), loadContacts(), loadTasks()]); }).then(loadCategories).then(function () {
+    return ensureHeaders().then(function () { return Promise.all([loadUser(), loadSettings(), loadStages(), loadRequests(), loadPayments(), loadCbs(), loadScenarios(), loadExpenses(), loadDocs(), loadJournal(), loadContacts(), loadTasks()]); }).then(loadCategories).then(function () {
       syncIndexHistory();
       show('screen-app');
       renderUser();
@@ -486,13 +657,14 @@
       if (goSetup || !isSetup()) { startWizard(); location.hash = '#/setup'; }
       route();
       if (!termsAsked) { maybeShowWhatsNew(); maybeShowAlerts(); }
+      setTimeout(syncProjectMeta, 1500);
     });
   }
   function isSetup() { return state.s.setupComplete === 'true'; }
   // אישור תנאים: נשמר פעם אחת בגיליון של המשתמש (ובגיליון המשתמשים של המנהל)
   function ensureTermsRecorded() {
     if (DEMO) return false;
-    if (state.s.termsVersion === TERMS_VERSION) { storeSet('terms', TERMS_VERSION); return false; }
+    if (uval('termsVersion') === TERMS_VERSION) { storeSet('terms', TERMS_VERSION); return false; }
     if (termsOkHere()) { recordTerms(storeGet('termsAt') || nowIso()); return false; }
     openModal('אישור תנאים', '<p>לפני שממשיכים, צריך לאשר את המסמכים האלה פעם אחת:</p>' +
       '<label class="terms-check"><input type="checkbox" id="terms-ok2"><span>קראתי והבנתי את <a href="privacy.html" target="_blank" rel="noopener">מדיניות הפרטיות</a> ואת <a href="terms.html" target="_blank" rel="noopener">תנאי השימוש והגבלת האחריות</a>, ואני מסכים/ה להם.</span></label>' +
@@ -509,10 +681,10 @@
   }
   // משתמש ותיק בלי סימון — ראה עד 0.9.9 (הגרסה שלפני שהחלון נוסף)
   function seenKey() { return 'seenVersion.' + ((state.user && state.user.email) || ''); }
-  function seenVersion() { return state.s.seenVersion || storeGet(seenKey()) || '0.9.9'; }
+  function seenVersion() { return uval('seenVersion') || storeGet(seenKey()) || '0.9.9'; }
   function markSeen() {
     storeSet(seenKey(), APP_VERSION);
-    if (state.s.seenVersion !== APP_VERSION) saveSettings({ seenVersion: APP_VERSION }).catch(function () {});
+    if (uval('seenVersion') !== APP_VERSION) saveUser({ seenVersion: APP_VERSION }).catch(function () {});
   }
   function maybeShowWhatsNew() {
     if (DEMO || !isSetup()) return; // משתמש חדש מסומן בסיום האשף
@@ -530,7 +702,7 @@
   }
   function recordTerms(at) {
     storeSet('terms', TERMS_VERSION);
-    saveSettings({ termsAccepted: 'true', termsVersion: TERMS_VERSION, termsAcceptedAt: at }).catch(function () {});
+    saveUser({ termsAccepted: 'true', termsVersion: TERMS_VERSION, termsAcceptedAt: at }).catch(function () {});
     logEvent('terms');
   }
   // ---------- יומן כניסות למנהל המערכת (אופציונלי: LOG_URL ב-config.js) ----------
@@ -544,7 +716,7 @@
       var body = JSON.stringify({
         event: kind, email: state.user.email, name: state.user.name || '',
         device: deviceLabel(),
-        version: APP_VERSION, track: kind === 'signup' ? '' : String(state.s.track || ''), ref: kind === 'signup' ? (storeGet('ref') || '') : '',
+        version: APP_VERSION, track: kind === 'signup' ? '' : String(state.s.track || ''), projects: state.projects ? activeProjects().length : '', ref: kind === 'signup' ? (storeGet('ref') || '') : '',
         terms: kind === 'terms' ? TERMS_VERSION : (state.s.termsVersion || ''), termsAt: kind === 'terms' ? nowIso() : (state.s.termsAcceptedAt || '')
       });
       postLog(body);
@@ -560,7 +732,7 @@
   // ---------- הרשאות גישה (0.9.12) ----------
   // בכל כניסה שואלים את Apps Script (עם אסימון Google מאומת) אם המשתמש מורשה, ואילו לשוניות/באנר פעילים.
   // נתוני הפרויקט לעולם לא נשלחים. אם הסקריפט לא עונה — אישור שמור במכשיר עד cacheDays ימים.
-  var access = { allowed: true, mode: 1, features: {}, banner: null, isOwner: false, role: 'user' };
+  var access = { allowed: true, mode: 1, features: {}, banner: null, isOwner: false, role: 'user', maxProjects: 2 };
   var ACCESS_MSG = {
     'not-approved': 'הגישה לאפליקציה פתוחה כרגע רק למשתמשים מאושרים.',
     'admins-only': 'הגישה לאפליקציה פתוחה כרגע רק למנהלים.',
@@ -711,7 +883,9 @@
     }
     if (cfg.mode === 3) h += '<p class="hint">מנהל נכנס רק כשהמתג "פעיל" שלו דולק (בטבלת המשתמשים למטה).</p>';
     h += '<div class="adm-inline"><label for="adm-cache">זמן אישור שמור במכשיר כשהסקריפט לא זמין</label><input id="adm-cache" type="number" min="1" max="30" value="' + cfg.cacheDays + '"> ימים ' +
-      '<button type="button" class="btn btn-secondary btn-sm" data-action="adm-cache">שמירה</button></div></section>';
+      '<button type="button" class="btn btn-secondary btn-sm" data-action="adm-cache">שמירה</button></div>' +
+      '<div class="adm-inline"><label for="adm-maxp">מספר פרויקטים פעילים לכל משתמש</label><input id="adm-maxp" type="number" min="1" max="20" value="' + (cfg.maxProjects || 2) + '"> ' +
+      '<button type="button" class="btn btn-secondary btn-sm" data-action="adm-maxp">שמירה</button></div></section>';
     // בקשות
     h += '<section class="card adm-sec"><h2>בקשות גישה' + (pend.length ? ' <span class="badge warn num">' + pend.length + '</span>' : '') + '</h2>' +
       (pend.length ? '<ul class="adm-list">' + pend.map(function (q) {
@@ -728,6 +902,7 @@
     // משתמשים
     var q = adm.q.toLowerCase(), list = d.users.filter(function (u) {
       if (q && (String(u.name) + ' ' + u.email).toLowerCase().indexOf(q) < 0) return false;
+      if (adm.mgr && userGroup(u) !== adm.mgr) return false;
       if (adm.filter === 'admins') return u.role === 'admin';
       if (adm.filter === 'blocked') return !u.active;
       if (adm.filter === 'unapproved') return !u.approved;
@@ -740,11 +915,14 @@
     h += '<section class="card adm-sec"><div class="adm-head"><h2>משתמשים <span class="muted small">(' + d.users.length + ')</span></h2>' +
       '<button type="button" class="btn btn-primary btn-sm" data-action="adm-add">' + icon('plus', 16) + 'הוספת משתמש</button></div>' +
       '<div class="adm-filters"><input type="search" id="adm-q" placeholder="חיפוש שם או מייל" value="' + esc(adm.q) + '">' +
+      '<select id="adm-mgr" aria-label="לפי מנהל"><option value="">כל המנהלים</option><option value="general"' + (adm.mgr === 'general' ? ' selected' : '') + '>כללי (בלי מנהל)</option>' +
+      admins.map(function (a) { return '<option value="' + esc(a.email) + '"' + (adm.mgr === a.email ? ' selected' : '') + '>הקבוצה של ' + esc(a.name || a.email) + '</option>'; }).join('') + '</select>' +
       '<select id="adm-filter">' + [['all', 'כולם'], ['admins', 'מנהלים'], ['blocked', 'מושבתים'], ['unapproved', 'לא מאושרים']].map(function (o) { return '<option value="' + o[0] + '"' + (adm.filter === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
       '<ul class="adm-users">' + (list.length ? list.map(function (u) {
         var e = esc(u.email);
         return '<li class="adm-user' + (u.active ? '' : ' off') + '"><div class="adm-u-main"><b>' + esc(u.name || '—') + '</b> <span class="muted small">' + e + '</span>' +
-          '<div class="small muted">' + (u.registered ? 'נרשם ' + fmtDateTime(u.registered).split(' ')[0] : 'טרם נרשם') + (u.last ? ' · פעילות ' + fmtDateTime(u.last) : '') + (u.count ? ' · ' + u.count + ' כניסות' : '') + (u.device ? ' · ' + esc(u.device) : '') + '</div>' +
+          '<div class="small muted">' + (u.registered ? 'נרשם ' + fmtDateTime(u.registered).split(' ')[0] : 'טרם נרשם') + (u.last ? ' · פעילות ' + fmtDateTime(u.last) : '') + (u.count ? ' · ' + u.count + ' כניסות' : '') + (u.device ? ' · ' + esc(u.device) : '') + (u.projects !== '' && u.projects != null ? ' · ' + u.projects + ' פרויקטים' : '') + '</div>' +
+          (u.role === 'admin' ? '<div class="small"><button type="button" class="link-btn" data-action="adm-mgr-pick" data-key="' + e + '">' + d.users.filter(function (x) { return x.role !== 'admin' && x.manager === u.email; }).length + ' משתמשים בקבוצה ←</button></div>' : '') +
           (u.note ? '<div class="small">' + esc(u.note) + '</div>' : '') +
           (u.role === 'admin' && u.ref ? '<div class="small adm-ref">קישור הזמנה: <code dir="ltr">' + esc(base + '?ref=' + u.ref) + '</code> <button type="button" class="link-btn" data-action="adm-copy" data-text="' + esc(base + '?ref=' + u.ref) + '">העתקה</button></div>' : '') + '</div>' +
           (u.email === d.owner ? '<div class="adm-u-ctl"><span class="badge ok">בעלים · תמיד מורשה</span></div></li>' : '<div class="adm-u-ctl">' +
@@ -976,6 +1154,8 @@
         adminOp({ op: 'defaults', key: btn.getAttribute('data-key'), value: null }, 'הוחזר למקור').then(refreshOwnDefaults); return;
       case 'adm-reload': adm.data = null; adm.err = ''; adminLoad(); rerender(); return;
       case 'adm-cache': adminOp({ op: 'cacheDays', days: Number($('adm-cache').value) }, 'נשמר'); return;
+      case 'adm-maxp': adminOp({ op: 'maxProjects', n: Number($('adm-maxp').value) }, 'נשמר. יחול על המשתמשים בכניסה הבאה.'); return;
+      case 'adm-mgr-pick': adm.mgr = btn.getAttribute('data-key'); adm.filter = 'all'; rerender(); var us = document.querySelector('.adm-users'); if (us) us.scrollIntoView({ block: 'start' }); return;
       case 'adm-decide': adminOp({ op: 'decide', email: email, approve: !!btn.getAttribute('data-ok') }, btn.getAttribute('data-ok') ? 'הבקשה אושרה ונשלח מייל' : 'הבקשה נדחתה'); return;
       case 'adm-del':
         if (!confirm('להסיר את ' + email + ' מרשימת המשתמשים?\nהנתונים שלו ב-Drive שלו לא נפגעים.')) return;
@@ -1328,7 +1508,7 @@
       g('לוח תשלומים', row('אבני דרך', list.length) + row('סה״כ אחוזים', '<span class="' + (Math.abs(sp - 100) > 0.01 ? 'badge warn' : 'num') + '">' + C.fmtPct(sp) + '</span>') +
         row('תשלום ראשון', list[0] ? esc(list[0].name) + ' · ' + C.fmtPct(C.num(list[0].pct)) : '') + row('תשלום אחרון', list.length ? esc(list[list.length - 1].name) : '')) +
       g('תצוגה', row('סכומים', 'כולל מע״מ (' + esc(d.vatRate || '18') + '%) · אפשר לשנות בהגדרות')) +
-      '</div><label class="sim-check wiz-alerts"><input type="checkbox" id="wiz-alerts"' + (d.alertsPopup === 'false' ? '' : ' checked') + '> להציג חלון התראות בפתיחת האפליקציה — רק כשיש התראה חדשה (אפשר לשנות בהגדרות)</label>';
+      '</div><label class="sim-check wiz-alerts"><input type="checkbox" id="wiz-alerts"' + ((d.alertsPopup || uval('alertsPopup')) === 'false' ? '' : ' checked') + '> להציג חלון התראות בפתיחת האפליקציה — רק כשיש התראה חדשה (אפשר לשנות בהגדרות)</label>';
   }
   function wizardView() {
     var n = wizardStep;
@@ -1396,13 +1576,15 @@
     btn.disabled = true;
     var payload = draftSettingsPayload();
     payload.setupComplete = 'true';
-    payload.alertsPopup = draft.alertsPopup === 'false' ? 'false' : 'true';
-    if (!state.s.seenVersion) payload.seenVersion = APP_VERSION;
+    var uPay = {};
+    if (draft.alertsPopup != null && draft.alertsPopup !== (uval('alertsPopup') === 'false' ? 'false' : 'true')) uPay.alertsPopup = draft.alertsPopup === 'false' ? 'false' : 'true';
+    if (!uval('seenVersion')) uPay.seenVersion = APP_VERSION;
+    if (Object.keys(uPay).length) saveUser(uPay).catch(function () {});
     var seedSc = customDefaults().scenarios && !state.scenarios.length ? defOf('scenarios') : null, tNow = nowIso();
     withSync(saveStages(draft.stages).then(function () { return saveSettings(payload); })
       .then(function () { return seedSc ? replaceRows('Scenarios', seedSc.map(function (x) { return { id: x.id, name: x.name, y1: x.y1, y2: x.y2, y3: x.y3, y4: x.y4, y5: x.y5, updatedAt: tNow }; })).then(loadScenarios) : null; }), 'ההגדרות נשמרו')
       .then(function () {
-        logActivity('setup', 'Settings', 'track=' + draft.track);
+        logActivity('setup', 'Settings', 'track=' + draft.track); syncProjectMeta();
         draft = null;
         location.hash = '#/dashboard';
         rerender();
@@ -1419,7 +1601,7 @@
       '<p class="hint">התקנה מוסיפה אייקון למסך הבית או לשולחן העבודה, והאפליקציה נפתחת במסך מלא. עדכונים מגיעים אוטומטית.</p></section>';
     var cloud = '<section class="card" id="sec-cloud"><h2>ענן וחשבון</h2>' +
       kv('חשבון', esc(state.user && state.user.email)) +
-      kv('תיקייה ב-Drive', '<a href="' + esc(state.rootLink) + '" target="_blank" rel="noopener">' + esc(ROOT_NAME) + '</a>') +
+      kv('תיקיית הפרויקט ב-Drive', '<a href="' + esc(state.rootLink) + '" target="_blank" rel="noopener">' + esc(state.s.projectName || 'פתיחה') + '</a>') +
       kv('קובץ נתונים', '<a href="' + esc(state.sheetLink) + '" target="_blank" rel="noopener">' + esc(DATA_NAME) + '</a>') +
       kv('בדיקת שמירה אחרונה', '<span class="num" id="last-test">' + fmtDateTime(state.s.lastTest) + '</span>') +
       '<div class="row"><button type="button" class="btn btn-secondary btn-sm" data-action="test-save">בדיקת שמירה</button>' +
@@ -1441,8 +1623,9 @@
       '<div class="error-box" id="err-contract" hidden></div>' +
       '<div class="row end"><button type="button" class="btn btn-primary" data-action="save-contract">שמירה</button></div></section>' +
 
+      projectsSection() +
       '<section class="card" id="sec-alerts"><h2>התראות</h2><p class="hint">חלון שקופץ בפתיחת האפליקציה ומציג התראות חדשות: תשלומים ומשימות באיחור, דרישות פתוחות, משימות קרובות וחריגות מתקציב. קופץ רק כשיש משהו שעוד לא ראית.</p>' +
-      admSwitch('id="set-alerts"', state.s.alertsPopup !== 'false', 'חלון התראות בפתיחה') + '</section>' +
+      admSwitch('id="set-alerts"', uval('alertsPopup') !== 'false', 'חלון התראות בפתיחה') + '</section>' +
       '<section class="card" id="sec-display"><h2>תצוגת סכומים</h2><p class="hint">כל הסכומים מוזנים ונשמרים כולל מע״מ. כאן בוחרים רק איך להציג אותם.</p><div class="fields">' +
       field('vatMode', 'הצגת סכומים', { type: 'select', options: [['incl', 'כולל מע״מ'], ['excl', 'ללא מע״מ']] }) +
       field('vatRate', 'שיעור מע״מ (%)', { type: 'number', step: 'any', inputmode: 'decimal', min: 0 }) +
@@ -1462,7 +1645,7 @@
     btn.disabled = true;
     var o = {};
     ['projectName', 'contractor', 'address', 'aptNo', 'signDate', 'deliveryDate'].forEach(function (k) { o[k] = draft[k]; });
-    withSync(saveSettings(o), 'פרטי הפרויקט נשמרו').then(function () { logActivity('update', 'Settings', 'project'); $('view-sub').textContent = state.s.projectName || ''; })
+    withSync(saveSettings(o), 'פרטי הפרויקט נשמרו').then(function () { logActivity('update', 'Settings', 'project'); $('view-sub').textContent = state.s.projectName || ''; syncProjectMeta(); })
       .catch(handleError).then(function () { btn.disabled = false; });
   }
   function saveContract(btn) {
@@ -3207,7 +3390,7 @@
   function alertsSeen() { try { var v = JSON.parse(state.s.alertsSeen || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
   // חלון התראות בפתיחה: רק כשיש לפחות התראה אחת שלא נראתה
   function maybeShowAlerts() {
-    if (DEMO || !isSetup() || state.s.alertsPopup === 'false' || $('modal').open || !$('screen-app') || $('screen-app').hidden) return;
+    if (DEMO || !isSetup() || uval('alertsPopup') === 'false' || $('modal').open || !$('screen-app') || $('screen-app').hidden) return;
     var all = computeAlerts(); if (!all.length) return;
     var seen = alertsSeen(), fresh = all.filter(function (a) { return seen.indexOf(a.key) < 0; });
     if (!fresh.length) return;
@@ -3564,11 +3747,12 @@
     var t = e.target;
     if (t.hasAttribute('data-mf')) { if (form) onModalInput(t); return; }
     if (t.id === 'wiz-alerts') { if (draft) draft.alertsPopup = t.checked ? 'true' : 'false'; return; }
-    if (t.id === 'set-alerts') { if (e.type === 'change') withSync(saveSettings({ alertsPopup: t.checked ? 'true' : 'false' }), t.checked ? 'חלון ההתראות הופעל' : 'חלון ההתראות כובה').catch(handleError); return; }
+    if (t.id === 'set-alerts') { if (e.type === 'change') withSync(saveUser({ alertsPopup: t.checked ? 'true' : 'false' }), t.checked ? 'חלון ההתראות הופעל' : 'חלון ההתראות כובה').catch(handleError); return; }
     if (t.hasAttribute('data-adm')) { if (e.type === 'change') onAdminChange(t); return; }
     if (t.id === 'adm-q') { adm.q = t.value; rerender(); var qi = $('adm-q'); if (qi) { qi.focus(); qi.setSelectionRange(qi.value.length, qi.value.length); } return; }
     if (t.id === 'adm-rep-mgr') { if (e.type === 'change') { adm.repMgr = t.value; rerender(); } return; }
     if (t.hasAttribute('data-de')) { if (defEdit && t.getAttribute('data-de') === 'pct') { defCollect(); var sm = defEdit.rows.reduce(function (a, r) { return a + (C.num(r.pct) || 0); }, 0), se = $('de-sum'); if (se) { se.textContent = 'סה״כ ' + C.round2(sm) + '%'; se.className = 'num ' + (Math.abs(sm - 100) > 0.01 ? 'danger-text' : 'ok-text'); } } return; }
+    if (t.id === 'adm-mgr') { if (e.type === 'change') { adm.mgr = t.value; rerender(); } return; }
     if (t.id === 'adm-filter') { if (e.type === 'change') { adm.filter = t.value; rerender(); } return; }
     if (t.hasAttribute('data-cf')) {
       var ck = t.getAttribute('data-cf');
@@ -3635,6 +3819,7 @@
 
   function onAction(name, btn) {
     if (/^adm-/.test(name)) return onAdminAction(name, btn);
+    if (/^proj-/.test(name)) return onProjAction(name, btn);
     if (name === 'banner-close') { if (access.banner) storeSet('bannerOff', access.banner.id); renderBanner(); return; }
     if (name === 'access-request') return sendAccessRequest(btn);
     if (name === 'alerts-ok') { closeModal(); return; }
