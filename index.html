@@ -16,16 +16,16 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=0.9.16">
+  <link rel="stylesheet" href="styles.css?v=0.9.17">
   <script src="config.js"></script>
-  <script src="visit.js?v=0.9.16"></script>
+  <script src="visit.js?v=0.9.17"></script>
   <script>
     // מצב הדגמה (?demo=1): פרויקט לדוגמה בזיכרון, בלי Google ובלי שמירה
     (function () {
       var demo = /[?&]demo=1(&|#|$)/.test(location.search);
       window.HM_DEMO = demo;
       if (window.HMVisit) window.HMVisit(demo ? 'demo' : 'app');
-      if (demo) { document.write('<script src="demo/seed.js?v=0.9.16"><\/script><script src="demo/mock.js?v=0.9.16"><\/script>'); return; }
+      if (demo) { document.write('<script src="demo/seed.js?v=0.9.17"><\/script><script src="demo/mock.js?v=0.9.17"><\/script>'); return; }
       // יצאו מההדגמה בלי הכפתור — מנקים את החיבור המדומה
       try {
         if (sessionStorage.getItem('hmp.logged') === 'demo@example.com') { sessionStorage.removeItem('hmp.token'); sessionStorage.removeItem('hmp.logged'); }
@@ -34,8 +34,8 @@
       var g = document.createElement('script'); g.src = 'https://accounts.google.com/gsi/client'; g.async = true; document.head.appendChild(g);
     })();
   </script>
-  <script src="calc.js?v=0.9.16" defer></script>
-  <script src="app.js?v=0.9.16" defer></script>
+  <script src="calc.js?v=0.9.17" defer></script>
+  <script src="app.js?v=0.9.17" defer></script>
 </head>
 <body>
 
@@ -119,6 +119,7 @@
       <div class="sidebar-foot">
         <div class="foot-links">
           <a href="#/info" data-route="info" title="אודות"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5v.5"/></svg><span>אודות</span></a>
+          <a href="#" data-action="faq-open" title="עזרה ושאלות נפוצות"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14"/><path d="M12 17h.01"/></svg><span>עזרה</span></a>
           <a href="#" data-action="feedback" title="שליחת משוב"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1.5-4A8 8 0 1 1 9 19.5z"/></svg><span>משוב</span></a>
         </div>
         <div class="user" id="user-box"></div>
@@ -138,7 +139,7 @@
       </div>
       <header class="topbar">
         <div>
-          <h1 id="view-title">דשבורד</h1>
+          <h1 id="view-title">דשבורד</h1><button type="button" class="help-btn" data-action="faq-open" data-here aria-label="עזרה למסך הזה" title="עזרה למסך הזה">?</button>
           <button type="button" class="proj-switch" id="view-sub" data-action="proj-menu" title="החלפת פרויקט"></button>
         </div>
         <div class="topbar-actions">

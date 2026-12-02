@@ -10,10 +10,14 @@
   var FOLDER_MIME = 'application/vnd.google-apps.folder';
   var SHEET_MIME = 'application/vnd.google-apps.spreadsheet';
   var SCHEMA_VERSION = 1;
-  var APP_VERSION = '0.9.16';
+  var APP_VERSION = '0.9.17';
   var DEMO = !!window.HM_DEMO; // מצב הדגמה (index.html?demo=1) — נתונים לדוגמה בזיכרון
   // חידושים לכל גרסה (החדשה למעלה). מוצג פעם אחת למשתמש אחרי עדכון; מי שדילג רואה הכול מרוכז
   var WHATS_NEW = [
+    { v: '0.9.17', date: '2026-12', items: [
+      'עזרה: כפתור "?" ליד כותרת כל מסך פותח שאלות נפוצות על המסך הזה, עם חיפוש וקישור ישיר למקום הנכון. גם בתפריט ← "עזרה".',
+      'פתיחה מהירה יותר: כל נתוני הפרויקט נטענים עכשיו בבקשה אחת ל-Google, במקום 13.'
+    ] },
     { v: '0.9.15', date: '2026-12', items: [
       'כמה פרויקטים: לחיצה על שם הפרויקט (מתחת לכותרת) פותחת את רשימת הפרויקטים שלך, ומשם אפשר לעבור ביניהם או לפתוח פרויקט חדש.',
       'בהגדרות ← פרויקטים: העברה לארכיון, שחזור, מחיקה ואיפוס הפרויקט הנוכחי.',
@@ -230,8 +234,25 @@
   function rng(sheet, range) { return encodeURIComponent("'" + sheet + "'!" + range); }
 
   // ---------- Sheets: קריאה וכתיבה ----------
+  // טעינה בקריאה אחת (0.9.17): בפתיחת פרויקט כל הלשוניות נקראות ב-batchGet אחד, וכל loader "צורך" את החלק שלו.
+  // אם הבקשה המאוחדת נכשלת — כל לשונית נקראת בנפרד, כמו קודם.
+  var PRELOAD = ['Settings', 'ContractorStages', 'PaymentRequests', 'Payments', 'Expenses', 'ExpenseCategories', 'Documents', 'Journal', 'Contacts', 'Tasks', 'Scenarios', 'IndexHistory'];
+  var preload = null;
+  function prefetchAll() {
+    preload = null;
+    var q = PRELOAD.map(function (n) { return 'ranges=' + rng(n, 'A1:Z'); }).join('&');
+    // אם התשובה מתעכבת מעל 6 שניות — לא מחכים, וממשיכים לקריאות נפרדות
+    var timeout = new Promise(function (res) { setTimeout(function () { res(null); }, 6000); });
+    return Promise.race([api(SHEETS + '/' + state.sheetId + '/values:batchGet?' + q), timeout]).then(function (r) {
+      var vr = (r && r.valueRanges) || [];
+      if (vr.length !== PRELOAD.length) return;
+      preload = {}; PRELOAD.forEach(function (n, i) { preload[n] = vr[i].values || []; });
+    }).catch(function (e) { preload = null; if (e instanceof AuthError) throw e; });
+  }
   function readRows(name) {
-    return api(SHEETS + '/' + state.sheetId + '/values/' + rng(name, 'A1:Z')).then(function (r) {
+    var pre = preload && preload[name];
+    if (pre) delete preload[name]; // חד-פעמי: קריאות אחרי שמירה הולכות לרשת
+    return (pre ? Promise.resolve({ values: pre }) : api(SHEETS + '/' + state.sheetId + '/values/' + rng(name, 'A1:Z'))).then(function (r) {
       var vals = r.values || [];
       var head = vals[0] || SHEETS_SCHEMA[name];
       return vals.slice(1).map(function (row, i) {
@@ -376,6 +397,12 @@
     }).catch(function (e) { console.warn('IndexHistory sync', e); });
   }
   // מוודא שכותרות הגיליונות מעודכנות (עמודות חדשות מתווספות בסוף)
+  // כותרות: פעם אחת לכל גרסה, לכל גיליון, בכל מכשיר — כדי לא לעכב כל פתיחה
+  function ensureHeadersOnce() {
+    var k = 'hdr.' + state.sheetId;
+    if (storeGet(k) === APP_VERSION) return Promise.resolve();
+    return ensureHeaders().then(function () { storeSet(k, APP_VERSION); });
+  }
   function ensureHeaders() {
     var data = Object.keys(SHEETS_SCHEMA).map(function (n) { return { range: "'" + n + "'!A1", values: [SHEETS_SCHEMA[n]] }; });
     return api(SHEETS + '/' + state.sheetId + '/values:batchUpdate', { method: 'POST', body: { valueInputOption: 'RAW', data: data } });
@@ -647,8 +674,10 @@
     state.rootId = proj.root.id; state.rootLink = proj.root.webViewLink;
     state.sheetId = proj.sheet.id; state.sheetLink = proj.sheet.webViewLink;
     loading('טוען נתונים…');
-    return ensureHeaders().then(function () { return Promise.all([loadUser(), loadSettings(), loadStages(), loadRequests(), loadPayments(), loadCbs(), loadScenarios(), loadExpenses(), loadDocs(), loadJournal(), loadContacts(), loadTasks()]); }).then(loadCategories).then(function () {
-      syncIndexHistory();
+    var t0 = Date.now();
+    return ensureHeadersOnce().then(prefetchAll).then(function () { return Promise.all([loadUser(), loadSettings(), loadStages(), loadRequests(), loadPayments(), loadCbs(), loadScenarios(), loadExpenses(), loadDocs(), loadJournal(), loadContacts(), loadTasks()]); }).then(loadCategories).then(function () {
+      state.loadMs = Date.now() - t0;
+      syncIndexHistory(); preload = null;
       show('screen-app');
       renderUser();
       setSync('', 'מחובר');
@@ -1366,6 +1395,115 @@
 
   // ---------- משוב ----------
   var FB_KINDS = [['bug', 'תקלה'], ['idea', 'הצעה לשיפור'], ['other', 'אחר']];
+  // ---------- עזרה: עוזר שאלות נפוצות (0.9.17) ----------
+  // הכול מקומי: בלי שרת ובלי שליחת נתונים. חיפוש עברי סלחני (סופיות, תחיליות ו-ה'/ו'/ב'/ל'/מ'/ש', ריבוי).
+  var FAQ_CATS = [['start', 'התחלה'], ['contractor', 'קבלן ותשלומים'], ['index', 'מדד והצמדה'], ['expenses', 'הוצאות'], ['tasks', 'משימות ויומן'], ['docs', 'מסמכים'], ['projects', 'פרויקטים'], ['account', 'חשבון ופרטיות']];
+  var FAQ_BY_ROUTE = { dashboard: 'start', contractor: 'contractor', stage: 'contractor', payments: 'contractor', expenses: 'expenses', category: 'expenses', tasks: 'tasks', journal: 'tasks', contacts: 'start', documents: 'docs', reports: 'account', calculator: 'index', simulation: 'index', settings: 'projects', group: 'account', admin: 'account', info: 'start', more: 'start' };
+  var FAQ = [
+    // התחלה
+    { c: 'start', q: 'מה האפליקציה עושה?', a: 'מרכזת את כל מה שקשור לדירה חדשה מקבלן: לוח התשלומים לקבלן וההצמדה למדד, הוצאות נוספות (מטבח, מזגנים, ריהוט…), משימות, יומן תיעוד, אנשי קשר ומסמכים — עם דוחות וסימולציות.', go: '#/dashboard', k: 'מה זה מטרה כללי הסבר' },
+    { c: 'start', q: 'איך מתחילים?', a: 'בכניסה הראשונה נפתח אשף קצר: פרטי הפרויקט, תאריכים, מחיר ומסלול, הצמדה ולוח תשלומים. אפשר לשנות הכול אחר כך בהגדרות.', go: '#/settings', k: 'אשף התחלה הגדרה ראשונה' },
+    { c: 'start', q: 'אפשר לנסות בלי להירשם?', a: 'כן. "נסו בלי הרשמה" במסך הכניסה פותח פרויקט לדוגמה. אפשר לנסות הכול, ושום דבר לא נשמר.', k: 'הדגמה דמו ניסיון' },
+    { c: 'start', q: 'איך מתקינים את האפליקציה בטלפון?', a: 'באנדרואיד (Chrome): כשמופיעה ההצעה "התקנת האפליקציה" — מאשרים. באייפון (Safari): כפתור השיתוף ← "הוסף למסך הבית". האפליקציה תיפתח כמו אפליקציה רגילה.', k: 'התקנה אייפון אנדרואיד מסך הבית נייד' },
+    { c: 'start', q: 'מה רואים בדשבורד?', a: 'תמונת מצב: כמה שולם וכמה נשאר לקבלן, הצמדה עד היום, הוצאות נוספות, והתראות (תשלומים ומשימות באיחור, דרישות פתוחות, חריגות מתקציב).', go: '#/dashboard', k: 'דשבורד סיכום תמונת מצב' },
+    // קבלן ותשלומים
+    { c: 'contractor', q: 'הקבלן שלח דרישת תשלום — מה עושים?', a: 'במסך "קבלן ואבני דרך" נכנסים לאבן הדרך ולוחצים "דרישת תשלום". מזינים תאריך וסכום בסיס; האפליקציה מחשבת את ההצמדה לפי המדד הידוע ומציגה כמה לשלם.', go: '#/contractor', k: 'דרישה חדשה קבלן חשבון הוספה' },
+    { c: 'contractor', q: 'איך רושמים תשלום ששילמתי?', a: 'באבן הדרך או במסך "מרכז תשלומים" ← "רישום תשלום". אפשר לצרף אסמכתא (סמל האטב).', go: '#/payments', k: 'שילמתי העברה תשלום רישום' },
+    { c: 'contractor', q: 'מה ההבדל בין דרישת תשלום לתשלום?', a: 'דרישה = מה שהקבלן מבקש (כולל חישוב ההצמדה). תשלום = מה ששילמת בפועל. אבן דרך נסגרת כשהתשלומים מכסים את הדרישה.', k: 'הבדל דרישה תשלום' },
+    { c: 'contractor', q: 'שילמתי סכום שונה מהדרישה', a: 'רושמים את הסכום ששולם בפועל. אם שילמת פחות — אבן הדרך תסומן "שולם חלקית" ויוצג כמה נשאר. אם הסכום כולל הצמדה ואין דרישה — האפליקציה תציע להזין קודם דרישה.', go: '#/payments', k: 'סכום שונה חלקי פער הפרש' },
+    { c: 'contractor', q: 'איך משנים את לוח התשלומים?', a: 'בהגדרות ← לוח התשלומים: משנים אבני דרך, אחוזים וחודשים. סך האחוזים חייב להיות 100%.', go: '#/settings', k: 'אבני דרך לוח שינוי עריכה אחוזים' },
+    { c: 'contractor', q: 'מה ההבדל בין המסלולים?', a: 'מסלול 1 — אבני דרך עם הצמדה למדד. מסלול 2 — קיבוע מחיר בלי הצמדה, בתוספת (ברירת מחדל 4%). מסלול 3 — תשלום מוקדם/במסירה בלי הצמדה, בתוספת (ברירת מחדל 7%) ולוח 7/13/80.', go: '#/settings', k: 'מסלול קיבוע מוקדם מסירה תוספת' },
+    { c: 'contractor', q: 'איפה רואים כמה נשאר לשלם?', a: 'בדשבורד ובמסך "מרכז תשלומים": שולם, נשאר, והתשלום הבא הצפוי. לפירוט מלא — "דוחות וייצוא".', go: '#/payments', k: 'יתרה נשאר חוב סכום' },
+    // מדד והצמדה
+    { c: 'index', q: 'מה זה מדד תשומות הבנייה?', a: 'מדד שמפרסמת הלמ״ס ומשקף את עלויות הבנייה. בחוזים צמודים, חלק מהתשלומים מתעדכן לפי השינוי במדד ממדד הבסיס.', go: '#/calculator', k: 'מדד תשומות למס' },
+    { c: 'index', q: 'מה זה "המדד הידוע"?', a: 'המדד האחרון שפורסם עד תאריך מסוים. הלמ״ס מפרסמת את המדד של כל חודש באמצע החודש הבא, ולכן בתחילת החודש "המדד הידוע" הוא של לפני חודשיים.', go: '#/calculator', k: 'ידוע מדד קובע פרסום חודש' },
+    { c: 'index', q: 'איך מחושבת ההצמדה?', a: 'לפי ברירת המחדל: 20% הראשונים של המחיר פטורים, ומכל תשלום אחר 50% צמודים — כלומר עד 40% מהמחיר. זה תואם את חוק המכר (תיקון 9) לחוזים מ-7.7.2022. האחוזים ניתנים לשינוי בהגדרות לפי החוזה שלך.', go: '#/settings', k: 'הצמדה חישוב פטור צמוד חוק המכר 40' },
+    { c: 'index', q: 'מה זה מדד הבסיס, ולמה צריך את החודש שלו?', a: 'מדד הבסיס הוא המדד שבחוזה, שממנו מחשבים את העלייה. החודש שלו מאפשר להמיר את מדדי הלמ״ס (שהבסיס שלהם מתחלף מדי כמה שנים) לבסיס של החוזה.', go: '#/settings', k: 'בסיס מדד חודש בסיס המרה' },
+    { c: 'index', q: 'איך בודקים שהקבלן חישב נכון?', a: 'ב"מחשבון מדד": בוחרים אבן דרך או סכום, ותאריך, ומקבלים את ההצמדה לפי המדד הידוע באותו יום. משווים לסכום שבדרישה.', go: '#/calculator', k: 'בדיקה מחשבון אימות טעות' },
+    { c: 'index', q: 'מה זו סימולציית המדד?', a: 'הערכה של כמה תשלמו בסוף לפי תרחישי עליית מדד שונים (שמרני, ממוצע, גבוה וכו׳), לכל אבן דרך ובסך הכול.', go: '#/simulation', k: 'סימולציה תחזית תרחיש עתיד' },
+    { c: 'index', q: 'המדד ירד — המחיר יורד?', a: 'בדרך כלל לא: לרוב החוזים יש "רצפה" — המדד לא יורד מתחת למדד הבסיס. אפשר לכבות את הרצפה בהגדרות אם החוזה שלך שונה.', go: '#/settings', k: 'ירידה רצפה מדד שלילי' },
+    { c: 'index', q: 'מתי המדד מתעדכן באפליקציה?', a: 'אוטומטית, פעם ביום, מהלמ״ס. אין צורך להזין מדדים ידנית (אפשר, אם רוצים).', k: 'עדכון מדד אוטומטי' },
+    // הוצאות
+    { c: 'expenses', q: 'איך מוסיפים הוצאה?', a: 'במסך "הוצאות נוספות" ← "הוצאה חדשה": קטגוריה, שם, סכום וסטטוס.', go: '#/expenses', k: 'הוצאה חדשה הוספה' },
+    { c: 'expenses', q: 'מה ההבדל בין תכנון, הצעת מחיר והתחייבות?', a: 'תכנון והצעת מחיר נכנסים רק לצפי. התחייבות נכנסת גם ל"לתשלום". אם רושמים תשלום על פריט בתכנון — הוא הופך אוטומטית להתחייבות.', go: '#/expenses', k: 'סטטוס תכנון הצעה התחייבות' },
+    { c: 'expenses', q: 'איך מגדירים תקציב לקטגוריה?', a: 'נכנסים לקטגוריה ומזינים תקציב. כשהסכום עובר את התקציב תופיע התראת חריגה.', go: '#/expenses', k: 'תקציב חריגה קטגוריה' },
+    { c: 'expenses', q: 'איך מוסיפים קטגוריה?', a: 'במסך "הוצאות נוספות" ← "קטגוריה חדשה".', go: '#/expenses', k: 'קטגוריה חדשה' },
+    { c: 'expenses', q: 'איך רושמים תשלום על הוצאה?', a: 'בשורת ההוצאה ← סמל התשלום, או "רישום תשלום" במסך ההוצאות.', go: '#/expenses', k: 'תשלום הוצאה' },
+    // משימות ויומן
+    { c: 'tasks', q: 'איך מוסיפים משימה?', a: 'במסך "משימות" ← "משימה חדשה". עם תאריך יעד — תקבלו התראה כשהיא מתקרבת או באיחור.', go: '#/tasks', k: 'משימה חדשה תזכורת' },
+    { c: 'tasks', q: 'מה זה יומן התיעוד?', a: 'מקום לתעד ביקורים באתר, ליקויים ושיחות — עם תמונות ומסמכים, ושיוך לאבן דרך או להוצאה.', go: '#/journal', k: 'יומן תיעוד ביקור תמונה ליקוי' },
+    { c: 'tasks', q: 'מתי קופץ חלון ההתראות?', a: 'בפתיחת האפליקציה, רק כשיש התראה שעוד לא ראית. מה שכבר ראית לא יקפוץ שוב, גם לא במכשיר אחר. אפשר לכבות בהגדרות ← התראות.', go: '#/settings', k: 'התראות חלון קופץ כיבוי' },
+    { c: 'tasks', q: 'איפה רואים את כל ההתראות?', a: 'בכרטיס "התראות" בדשבורד — תמיד מעודכן.', go: '#/dashboard', k: 'התראות רשימה' },
+    // מסמכים
+    { c: 'docs', q: 'איך מצרפים מסמך?', a: 'בכל שורה (תשלום, הוצאה, דרישה) — סמל האטב. או במסך "מסמכים" ← "צירוף מסמך", ובוחרים למה הוא שייך.', go: '#/documents', k: 'צירוף מסמך העלאה קובץ חשבונית קבלה' },
+    { c: 'docs', q: 'איפה המסמכים נשמרים?', a: 'ב-Google Drive שלך, בתיקיית הפרויקט, בתתי-תיקיות לפי תחום (קבלן, הוצאות נוספות, מסמכים כלליים).', k: 'דרייב תיקייה שמירה' },
+    { c: 'docs', q: 'איך מוצאים מסמך?', a: 'במסך "מסמכים" — סינון לפי תחום (קבלן, הוצאות, יומן) וחיפוש.', go: '#/documents', k: 'חיפוש סינון מסמך' },
+    // פרויקטים
+    { c: 'projects', q: 'איך פותחים פרויקט נוסף?', a: 'לוחצים על שם הפרויקט מתחת לכותרת ← "פרויקט חדש". או בהגדרות ← פרויקטים.', go: '#/settings', k: 'פרויקט חדש נוסף דירה שנייה' },
+    { c: 'projects', q: 'איך עוברים בין פרויקטים?', a: 'לוחצים על שם הפרויקט מתחת לכותרת ובוחרים פרויקט מהרשימה.', k: 'מעבר החלפה בורר' },
+    { c: 'projects', q: 'מה ההבדל בין ארכיון למחיקה?', a: 'ארכיון — הפרויקט יורד מהרשימה אבל נשאר ב-Drive, ואפשר לשחזר בכל עת. מחיקה — הפרויקט עובר לסל של Drive (אפשר לשחזר משם 30 יום).', go: '#/settings', k: 'ארכיון מחיקה שחזור סל' },
+    { c: 'projects', q: 'איך מתחילים פרויקט מחדש?', a: 'בהגדרות ← פרויקטים ← "איפוס…". בוחרים אם לשמור עותק בארכיון או להעביר לסל, ומקלידים "אפס".', go: '#/settings', k: 'איפוס מחדש ריק' },
+    { c: 'projects', q: 'כמה פרויקטים אפשר?', a: 'המספר נקבע על ידי מפעיל האפליקציה (בדרך כלל 2 פעילים). פרויקטים בארכיון לא נספרים.', k: 'מגבלה כמה פרויקטים' },
+    // חשבון ופרטיות
+    { c: 'account', q: 'איפה הנתונים שלי נשמרים, ומי רואה אותם?', a: 'רק ב-Google Drive שלך, בתיקייה "פרויקט הבית שלי". לאפליקציה אין שרת, ואף אחד — גם לא המפעיל — לא רואה את נתוני הפרויקט.', k: 'פרטיות נתונים מי רואה שרת' },
+    { c: 'account', q: 'איך מורידים את כל הנתונים?', a: 'ב"דוחות וייצוא" ← "ייצוא כל הנתונים" — קובץ אקסל עם הכול.', go: '#/reports', k: 'גיבוי ייצוא אקסל הורדה' },
+    { c: 'account', q: 'כתוב לי "אין גישה כרגע"', a: 'המפעיל הגביל את הגישה. אם מופיע טופס — שלחו בקשת גישה ותקבלו מייל כשהיא תאושר. אם החשבון הושבת — פנו למפעיל.', k: 'אין גישה חסום בקשה אישור' },
+    { c: 'account', q: 'מה זה "הקבוצה שלי"?', a: 'מסך למנהלים בלבד: המשתמשים שנרשמו דרך קישור ההזמנה שלהם, בקשות גישה ודוח פעילות. מנהל רואה רק פעילות — לעולם לא נתוני פרויקט.', go: '#/group', k: 'מנהל קבוצה הזמנה' },
+    { c: 'account', q: 'איך מתנתקים או מחליפים חשבון?', a: 'בתפריט הצד, מתחת לשם שלך ← "התנתקות". בנייד: "עוד" ← התנתקות.', k: 'התנתקות יציאה חשבון אחר' },
+    { c: 'account', q: 'איך מדווחים על תקלה או מציעים רעיון?', a: '"משוב" בתפריט (בנייד: "עוד" ← שליחת משוב). ההודעה נשלחת עם המייל שלך וסוג המכשיר — בלי נתוני הפרויקט.', k: 'משוב תקלה באג רעיון' }
+  ];
+  var FAQ_PREFIX = /^(וכש|שכש|כשה|וה|וב|ול|ומ|וש|שה|שב|של|שמ|בה|לה|מה|ה|ו|ב|ל|מ|ש|כ)/;
+  function faqNorm(t) {
+    return String(t || '').toLowerCase().replace(/[֑-ׇ]/g, '').replace(/[״"'׳`.,?!:;()\-–—/]/g, ' ')
+      .replace(/ך/g, 'כ').replace(/ם/g, 'מ').replace(/ן/g, 'נ').replace(/ף/g, 'פ').replace(/ץ/g, 'צ');
+  }
+  function faqStem(w) {
+    if (w.length > 3) w = w.replace(FAQ_PREFIX, function (p) { return w.length - p.length >= 3 ? '' : p; });
+    if (w.length > 4) w = w.replace(/(ים|ות|יות)$/, '');
+    return w;
+  }
+  function faqTokens(t) { return faqNorm(t).split(/\s+/).filter(function (w) { return w.length > 1; }).map(faqStem); }
+  var faqIndex = null;
+  function faqScore(item, qt) {
+    if (!faqIndex) faqIndex = FAQ.map(function (f) { return { q: faqTokens(f.q), k: faqTokens(f.k), a: faqTokens(f.a) }; });
+    var ix = faqIndex[FAQ.indexOf(item)], s = 0;
+    var hit = function (list, w) { return list.some(function (x) { return x === w || (w.length >= 3 && x.length >= 3 && (x.indexOf(w) === 0 || w.indexOf(x) === 0)); }); };
+    qt.forEach(function (w) { if (hit(ix.q, w)) s += 3; else if (hit(ix.k, w)) s += 2; else if (hit(ix.a, w)) s += 1; });
+    return s;
+  }
+  var faqState = { q: '', cat: '' };
+  function faqResults() {
+    var qt = faqTokens(faqState.q);
+    if (qt.length) return FAQ.map(function (f) { return { f: f, s: faqScore(f, qt) }; }).filter(function (x) { return x.s > 0; })
+      .sort(function (a, b) { return b.s - a.s; }).slice(0, 12).map(function (x) { return x.f; });
+    return FAQ.filter(function (f) { return !faqState.cat || f.c === faqState.cat; });
+  }
+  function faqListHtml() {
+    var list = faqResults();
+    return list.length ? list.map(function (f) {
+      return '<details class="faq-item"><summary>' + esc(f.q) + '</summary><p>' + esc(f.a) + '</p>' +
+        (f.go && !(state.noProject && f.go !== '#/group') ? '<button type="button" class="btn btn-secondary btn-sm" data-action="faq-go" data-href="' + f.go + '">קח אותי לשם ←</button>' : '') + '</details>';
+    }).join('') : '<p class="muted">לא מצאתי תשובה לזה.</p>';
+  }
+  function openFaq(cat) {
+    faqState = { q: '', cat: cat || '' };
+    form = { kind: 'faq', data: {} };
+    openModal('עזרה', '<input type="search" id="faq-q" class="faq-search" placeholder="על מה תרצה לשאול?" autocomplete="off">' +
+      '<div class="faq-cats" id="faq-cats">' + [['', 'הכול']].concat(FAQ_CATS).map(function (c) { return '<button type="button" class="chip' + (faqState.cat === c[0] ? ' on' : '') + '" data-action="faq-cat" data-cat="' + c[0] + '">' + c[1] + '</button>'; }).join('') + '</div>' +
+      '<div class="faq-list" id="faq-list">' + faqListHtml() + '</div>' +
+      '<div class="faq-foot"><span class="muted small">לא מצאת?</span> <button type="button" class="link-btn" data-action="faq-ask">שליחת שאלה במשוב</button></div>');
+    setTimeout(function () { var i = $('faq-q'); if (i && window.matchMedia && matchMedia('(pointer:fine)').matches) i.focus(); }, 50);
+  }
+  function faqRedraw() {
+    $('faq-list').innerHTML = faqListHtml();
+    document.querySelectorAll('#faq-cats .chip').forEach(function (b) { b.classList.toggle('on', !faqState.q && b.getAttribute('data-cat') === faqState.cat); });
+  }
+  function onFaqAction(name, btn) {
+    if (name === 'faq-open') { var r = currentRoute(); openFaq(btn.hasAttribute('data-here') ? (FAQ_BY_ROUTE[r && r.id] || '') : ''); return; }
+    if (name === 'faq-cat') { faqState.cat = btn.getAttribute('data-cat'); faqState.q = ''; $('faq-q').value = ''; faqRedraw(); return; }
+    if (name === 'faq-go') { closeModal(); location.hash = btn.getAttribute('data-href'); return; }
+    if (name === 'faq-ask') { if (DEMO) { toast('בהדגמה אין שליחת משוב.', ''); return; } var q = faqState.q; closeModal(); openFeedback(); form.data.fbKind = 'other'; var sel = document.querySelector('[data-mf=fbKind]'); if (sel) sel.value = 'other'; if (q) { form.data.text = 'שאלה: ' + q; $('m-text').value = form.data.text; } return; }
+  }
   function openFeedback() {
     form = { kind: 'fb', data: { fbKind: 'idea', text: '', contactOk: 'true' } };
     openModal('שליחת משוב', '<p class="hint">מצאת תקלה? יש רעיון לשיפור? כל משוב עוזר. ההודעה נשלחת עם המייל שלך, גרסת האפליקציה וסוג המכשיר — בלי נתוני הפרויקט.</p>' +
@@ -2072,7 +2210,8 @@
       var inst = '<li class="install-entry"' + (canInstall() ? '' : ' hidden') + '><a href="#" data-action="install">' + icon('download') + '<span>התקנת האפליקציה</span>' + icon('right', 16) + '</a></li>';
       return '<section class="card"><ul class="more-list">' + ROUTES.filter(function (r) { return !r.mobile && routeVisible(r); }).map(function (r) {
         return (r.id === 'settings' ? inst : '') + '<li><a href="#/' + r.id + '">' + icon(r.icon) + '<span>' + (r.navTitle || r.title) + '</span>' + icon('right', 16) + '</a></li>';
-      }).join('') + '<li><a href="#" data-action="feedback">' + icon('chat') + '<span>שליחת משוב</span>' + icon('right', 16) + '</a></li></ul></section>' +
+      }).join('') + '<li><a href="#" data-action="faq-open">' + icon('info') + '<span>עזרה ושאלות נפוצות</span>' + icon('right', 16) + '</a></li>' +
+        '<li><a href="#" data-action="feedback">' + icon('chat') + '<span>שליחת משוב</span>' + icon('right', 16) + '</a></li></ul></section>' +
         '<section class="card"><div class="muted small">' + esc(state.user && state.user.email) + '</div><div class="row"><button type="button" class="btn btn-secondary btn-sm" data-action="logout">התנתקות</button></div></section>';
     },
     payments: function () {
@@ -3914,6 +4053,7 @@
     if (t.hasAttribute('data-mf')) { if (form) onModalInput(t); return; }
     if (t.id === 'wiz-alerts') { if (draft) draft.alertsPopup = t.checked ? 'true' : 'false'; return; }
     if (t.id === 'set-alerts') { if (e.type === 'change') withSync(saveUser({ alertsPopup: t.checked ? 'true' : 'false' }), t.checked ? 'חלון ההתראות הופעל' : 'חלון ההתראות כובה').catch(handleError); return; }
+    if (t.id === 'faq-q') { if (e.type === 'input' && t.value !== faqState.q) { faqState.q = t.value; faqRedraw(); } return; } // לא ב-change: היציאה מהתיבה בלחיצה על שאלה הייתה מרנדרת ובולעת את הלחיצה
     if (t.hasAttribute('data-mg')) { if (e.type === 'change') onMgrChange(t); return; }
     if (t.id === 'mg-q') { mg.q = t.value; rerender(); var mq = $('mg-q'); if (mq) { mq.focus(); mq.setSelectionRange(mq.value.length, mq.value.length); } return; }
     if (t.hasAttribute('data-adm')) { if (e.type === 'change') onAdminChange(t); return; }
@@ -3988,6 +4128,7 @@
   function onAction(name, btn) {
     if (/^adm-/.test(name)) return onAdminAction(name, btn);
     if (/^mg-/.test(name)) return onMgrAction(name, btn);
+    if (/^faq-/.test(name)) return onFaqAction(name, btn);
     if (/^proj-/.test(name)) return onProjAction(name, btn);
     if (name === 'banner-close') { if (access.banner) storeSet('bannerOff', access.banner.id); renderBanner(); return; }
     if (name === 'access-request') return sendAccessRequest(btn);

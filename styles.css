@@ -630,3 +630,17 @@ html.nav-collapsed .foot-links span{display:none}
 .danger-zone p{margin:4px 0 10px}
 .btn-danger{background:var(--err);color:#fff;border:1px solid var(--err)}
 .btn-danger:hover{filter:brightness(.93)}
+/* עזרה (0.9.17) */
+.topbar h1{display:inline-flex;align-items:center;gap:8px}
+#view-title + .help-btn{margin-inline-start:8px}
+.help-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;border:1.5px solid var(--line);background:#fff;color:var(--muted);font:inherit;font-size:13px;font-weight:700;cursor:pointer;vertical-align:middle;padding:0;line-height:1}
+.help-btn:hover{border-color:var(--brand-2);color:var(--brand)}
+.faq-search{width:100%;min-height:44px;font-size:16px}
+.faq-cats{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 12px}
+.faq-cats .chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:5px 12px;font:inherit;font-size:13px;cursor:pointer;color:inherit}
+.faq-cats .chip.on{background:var(--brand);border-color:var(--brand);color:#fff}
+.faq-list{display:flex;flex-direction:column;gap:6px;max-height:52vh;overflow:auto}
+.faq-item{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.faq-item summary{cursor:pointer;font-weight:600}
+.faq-item p{margin:8px 0;line-height:1.6}
+.faq-foot{margin-top:12px;text-align:center}
