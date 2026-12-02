@@ -644,3 +644,13 @@ html.nav-collapsed .foot-links span{display:none}
 .faq-item summary{cursor:pointer;font-weight:600}
 .faq-item p{margin:8px 0;line-height:1.6}
 .faq-foot{margin-top:12px;text-align:center}
+/* 0.9.18 — סימולציות: לשוניות והשוואת מסלולים */
+.sim-tabs{margin-bottom:12px}
+.sim-tabs button[aria-selected="true"]{background:#fff;color:var(--brand);font-weight:700;box-shadow:var(--shadow)}
+.cmp-tbl th.n{vertical-align:bottom}
+.cmp-tbl th .badge{margin-top:4px;display:inline-block}
+.cmp-tbl tr.cmp-total td{border-top:2px solid var(--line,#ddd)}
+.cmp-opts{align-items:flex-end}
+.cmp-be{margin:0;padding-inline-start:20px;display:grid;gap:8px;line-height:1.6}
+@media print{.sim-tabs{display:none}}
+@media (max-width:600px){.cmp-tbl{font-size:13px}.cmp-tbl th,.cmp-tbl td{padding-inline:6px}.cmp-tbl .cmp-rate{display:none}.cmp-tbl .badge{font-size:11px;padding:1px 6px}}

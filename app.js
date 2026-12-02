@@ -10,10 +10,15 @@
   var FOLDER_MIME = 'application/vnd.google-apps.folder';
   var SHEET_MIME = 'application/vnd.google-apps.spreadsheet';
   var SCHEMA_VERSION = 1;
-  var APP_VERSION = '0.9.17';
+  var APP_VERSION = '0.9.18';
   var DEMO = !!window.HM_DEMO; // מצב הדגמה (index.html?demo=1) — נתונים לדוגמה בזיכרון
   // חידושים לכל גרסה (החדשה למעלה). מוצג פעם אחת למשתמש אחרי עדכון; מי שדילג רואה הכול מרוכז
   var WHATS_NEW = [
+    { v: '0.9.18', date: '2026-12', items: [
+      'בתפריט: "סימולציית מדד" הפך ל"סימולציות", עם שתי לשוניות. סימולציית המדד נשארה כמו שהייתה.',
+      'לשונית חדשה — השוואת מסלולים: כמה תשלמו בכל אחד משלושת המסלולים, כמה עד המסירה וכמה במסירה, לפי תרחישי מדד.',
+      'נקודת איזון: עד איזו עליית מדד (בשנה ומצטברת) מסלול ההצמדה זול יותר. אפשר לשנות את אחוזי התוספת לבדיקה, בלי לשמור.'
+    ] },
     { v: '0.9.17', date: '2026-12', items: [
       'עזרה: כפתור "?" ליד כותרת כל מסך פותח שאלות נפוצות על המסך הזה, עם חיפוש וקישור ישיר למקום הנכון. גם בתפריט ← "עזרה".',
       'פתיחה מהירה יותר: כל נתוני הפרויקט נטענים עכשיו בבקשה אחת ל-Google, במקום 13.'
@@ -870,7 +875,7 @@
     [4, 'מנהלים ומשתמשיהם', 'מנהלים, ומשתמשים של קבוצות פתוחות (לפי מנהל, כולל "כללי").'],
     [5, 'תחזוקה', 'רק את/ה. כל השאר רואים הודעת תחזוקה.']
   ];
-  var FEATURE_LIST = [['tasks', 'משימות'], ['journal', 'יומן תיעוד'], ['contacts', 'אנשי קשר'], ['documents', 'מסמכים'], ['reports', 'דוחות וייצוא'], ['calculator', 'מחשבון מדד'], ['simulation', 'סימולציית מדד']];
+  var FEATURE_LIST = [['tasks', 'משימות'], ['journal', 'יומן תיעוד'], ['contacts', 'אנשי קשר'], ['documents', 'מסמכים'], ['reports', 'דוחות וייצוא'], ['calculator', 'מחשבון מדד'], ['simulation', 'סימולציות']];
   var ROLE_LABEL = { user: 'משתמש', admin: 'מנהל', contractor: 'קבלן' };
   function adminLoad() {
     adm.loading = true; adm.err = '';
@@ -1420,7 +1425,8 @@
     { c: 'index', q: 'איך מחושבת ההצמדה?', a: 'לפי ברירת המחדל: 20% הראשונים של המחיר פטורים, ומכל תשלום אחר 50% צמודים — כלומר עד 40% מהמחיר. זה תואם את חוק המכר (תיקון 9) לחוזים מ-7.7.2022. האחוזים ניתנים לשינוי בהגדרות לפי החוזה שלך.', go: '#/settings', k: 'הצמדה חישוב פטור צמוד חוק המכר 40' },
     { c: 'index', q: 'מה זה מדד הבסיס, ולמה צריך את החודש שלו?', a: 'מדד הבסיס הוא המדד שבחוזה, שממנו מחשבים את העלייה. החודש שלו מאפשר להמיר את מדדי הלמ״ס (שהבסיס שלהם מתחלף מדי כמה שנים) לבסיס של החוזה.', go: '#/settings', k: 'בסיס מדד חודש בסיס המרה' },
     { c: 'index', q: 'איך בודקים שהקבלן חישב נכון?', a: 'ב"מחשבון מדד": בוחרים אבן דרך או סכום, ותאריך, ומקבלים את ההצמדה לפי המדד הידוע באותו יום. משווים לסכום שבדרישה.', go: '#/calculator', k: 'בדיקה מחשבון אימות טעות' },
-    { c: 'index', q: 'מה זו סימולציית המדד?', a: 'הערכה של כמה תשלמו בסוף לפי תרחישי עליית מדד שונים (שמרני, ממוצע, גבוה וכו׳), לכל אבן דרך ובסך הכול.', go: '#/simulation', k: 'סימולציה תחזית תרחיש עתיד' },
+    { c: 'index', q: 'מה זו סימולציית המדד?', a: 'במסך "סימולציות" ← לשונית "סימולציית מדד": הערכה של כמה תשלמו בסוף לפי תרחישי עליית מדד שונים (שמרני, ממוצע, גבוה וכו׳), לכל אבן דרך ובסך הכול.', go: '#/simulation', k: 'סימולציה תחזית תרחיש עתיד' },
+    { c: 'contractor', q: 'מה זו השוואת מסלולים?', a: 'במסך "סימולציות" ← לשונית "השוואת מסלולים": כמה תשלמו בסך הכול בכל אחד משלושת המסלולים, כמה עד המסירה וכמה במסירה, ונקודת האיזון — עד איזו עליית מדד (שנתית ומצטברת) מסלול ההצמדה זול יותר. אפשר לשנות שם את אחוזי התוספת לבדיקה בלבד, בלי לשמור.', go: '#/simulation', k: 'השוואה מסלולים איזה מסלול כדאי קיבוע הצמדה מוקדם נקודת איזון' },
     { c: 'index', q: 'המדד ירד — המחיר יורד?', a: 'בדרך כלל לא: לרוב החוזים יש "רצפה" — המדד לא יורד מתחת למדד הבסיס. אפשר לכבות את הרצפה בהגדרות אם החוזה שלך שונה.', go: '#/settings', k: 'ירידה רצפה מדד שלילי' },
     { c: 'index', q: 'מתי המדד מתעדכן באפליקציה?', a: 'אוטומטית, פעם ביום, מהלמ״ס. אין צורך להזין מדדים ידנית (אפשר, אם רוצים).', k: 'עדכון מדד אוטומטי' },
     // הוצאות
@@ -1595,7 +1601,7 @@
     { id: 'documents', title: 'מסמכים', icon: 'docs' },
     { id: 'reports', title: 'דוחות וייצוא', icon: 'report' },
     { id: 'calculator', title: 'מחשבון מדד', icon: 'calc' },
-    { id: 'simulation', title: 'סימולציית מדד לאבני דרך', navTitle: 'סימולציית מדד', short: 'סימולציה', icon: 'sim' },
+    { id: 'simulation', title: 'סימולציות', navTitle: 'סימולציות', short: 'סימולציות', icon: 'sim' },
     { id: 'settings', title: 'הגדרות', icon: 'settings' },
     { id: 'group', title: 'הקבוצה שלי', icon: 'contacts', mgr: true },
     { id: 'admin', title: 'ניהול', icon: 'shield', admin: true },
@@ -2199,7 +2205,7 @@
     documents: function () { return documentsView(); },
     reports: function () { return reportsView(); },
     info: function () { return infoView(); },
-    simulation: function () { if (!isSetup()) return needSetupCard(); return simView(); },
+    simulation: function () { if (!isSetup()) return needSetupCard(); return simTabsView(); },
     journal: function () { return journalView(); },
     contacts: function () { return contactsView(); },
     tasks: function () { return tasksView(); },
@@ -3086,6 +3092,126 @@
       }).join('') + '</tbody><tfoot><tr><td></td><td>סה״כ</td><td></td><td></td><td></td><td></td><td class="n">' + M(sim.base.reduce(function (a, b) { return a + b.row.base; }, 0)) + '</td><td></td><td class="n">' + M(sel.adj) + '</td><td class="n">' + M(sel.total) + '</td><td></td></tr></tfoot></table></div>' +
       '<p class="hint">מדד הבסיס בחוזה: ' + sim.bi + '. המדד הקובע לכל אבן דרך — המדד הידוע בתאריך שלה. שנת פרויקט = 12 חודשים מתאריך החתימה; כל חודש גדל לפי הקצב של השנה שהוא נמצא בה.</p></section>';
     return opts + cmpCard + matrix + detail;
+  }
+  // ---------- השוואת מסלולים (לשונית בסימולציות) ----------
+  // כלי תכנון בלבד: לא שומר כלום. אחוזי התוספת ניתנים לשינוי זמני כאן.
+  var simTab = (function () { try { return localStorage.getItem('hmp.simTab') === 'cmp' ? 'cmp' : 'sim'; } catch (e) { return 'sim'; } })();
+  var cmpState = { sel: '', fix: null, t3: null };
+  function cmpT3List() {
+    var l; try { l = JSON.parse(state.s.t3Schedule || '[]'); } catch (e) { l = []; }
+    return l && l.length ? l : C.DEFAULT_T3;
+  }
+  function cmpStages() { return state.stages.length ? state.stages : C.DEFAULT_STAGES; }
+  function cmpSurcharge(k) { var v = cmpState[k === 'fixSurcharge' ? 'fix' : 't3']; return v != null && v !== '' ? v : String(state.s[k] != null && state.s[k] !== '' ? state.s[k] : C.DEFAULT_SETTINGS[k]); }
+  function cmpHasIndex() { return C.num(state.s.baseIndex) > 0; }
+  // שורות מסלול 1 עם הצמדה (בפועל לפי דרישות אם זה המסלול בחוזה, ולשאר — לפי התרחיש)
+  function cmpT1Rows(sc) {
+    var s1 = clone(state.s); s1.track = '1';
+    var list = cmpStages(), actual = String(state.s.track) === '1';
+    return C.schedule(s1, list).map(function (r, i) {
+      var sid = list[i].id, reqs = actual && sid ? reqsOf(sid) : [];
+      var act = reqs.reduce(function (x, q) { return x + C.num(q.indexAdj); }, 0);
+      var adj = cmpHasIndex() ? C.round2(act + estAdjFor(r, sc, s1, reqs)) : 0;
+      return { name: r.name, date: r.date, base: r.base, adj: adj, total: C.round2(r.base + adj) };
+    });
+  }
+  function cmpFixedRows(t) {
+    var s2 = clone(state.s); s2.track = t;
+    if (t === '2') s2.fixSurcharge = cmpSurcharge('fixSurcharge'); else s2.t3Surcharge = cmpSurcharge('t3Surcharge');
+    return C.schedule(s2, t === '3' ? cmpT3List() : cmpStages()).map(function (r) { return { name: r.name, date: r.date, base: r.base, adj: 0, total: r.base }; });
+  }
+  function cmpSum(rows, k) { return C.round2(rows.reduce(function (a, r) { return a + r[k]; }, 0)); }
+  function cmpSummary(rows) {
+    var total = cmpSum(rows, 'total'), last = rows.length ? rows[rows.length - 1].date : '';
+    var atDel = C.round2(rows.filter(function (r) { return r.date && r.date >= last; }).reduce(function (a, r) { return a + r.total; }, 0));
+    return { total: total, adj: cmpSum(rows, 'adj'), base: cmpSum(rows, 'base'), atDel: atDel, before: C.round2(total - atDel), last: last };
+  }
+  function flatScenario(r) { return { id: 'flat', name: 'קצב קבוע', y1: r, y2: '', y3: '', y4: '', y5: '' }; }
+  // נקודת איזון: קצב עליית מדד שנתי קבוע (מהיום) שבו מסלול 1 עולה כמו המסלול שמולו
+  function cmpBreakEven(target) {
+    var f = function (r) { return cmpSum(cmpT1Rows(flatScenario(r)), 'total'); };
+    var lo = -5, hi = 30, flo = f(lo), fhi = f(hi);
+    if (flo >= target) return { below: true };
+    if (fhi <= target) return { above: true };
+    for (var k = 0; k < 40; k++) { var mid = (lo + hi) / 2; if (f(mid) < target) lo = mid; else hi = mid; }
+    var r = (lo + hi) / 2, last = cmpStages().length ? C.schedule(state.s, cmpStages()).slice(-1)[0] : null, cum = null;
+    if (last && last.date) {
+      var e = estIndexAt(last.date, flatScenario(r), state.s), bi = C.num(state.s.baseIndex);
+      if (e && e.v && bi > 0) cum = (e.v / bi - 1) * 100;
+    }
+    return { rate: r, cum: cum };
+  }
+  function pctTxt(n) { return (Math.round(n * 10) / 10).toLocaleString('he-IL', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%'; }
+  function cmpScenarioList() {
+    var hid = simOpts().hidden;
+    var list = simScenarios().filter(function (x) { return hid.indexOf(x.id) < 0; });
+    return [CURRENT_INDEX].concat(list.length ? list : simScenarios());
+  }
+  var CMP_NONE_NAME = 'ללא עלייה נוספת במדד';
+  function cmpScName(sc) { return sc.id === 'current' ? CMP_NONE_NAME : sc.name; }
+  function cmpView() {
+    var s = state.s;
+    if (!(C.num(s.basePrice) > 0) || !s.signDate) return '<section class="card"><div class="empty">' + icon('sim', 28) + '<b>חסרים נתונים להשוואה</b><span>יש להזין בהגדרות מחיר דירה ותאריך חתימה.</span><a class="btn btn-primary btn-sm" href="#/settings">להגדרות</a></div></section>';
+    var scs = cmpScenarioList(), hasIdx = cmpHasIndex();
+    var sel = scs.filter(function (x) { return x.id === cmpState.sel; })[0] || scs.filter(function (x) { return x.id === s.simSel; })[0] || scs[0];
+    var cur = String(s.track || '1');
+    var T = { 1: cmpSummary(cmpT1Rows(sel)), 2: cmpSummary(cmpFixedRows('2')), 3: cmpSummary(cmpFixedRows('3')) };
+    var ids = hasIdx ? ['1', '2', '3'] : ['2', '3'];
+    var min = Math.min.apply(null, ids.map(function (t) { return T[t].total; }));
+    var head = '<tr><th></th>' + ['1', '2', '3'].map(function (t) {
+      return '<th class="n" title="' + esc(C.TRACKS[t].name) + '">' + esc(C.TRACKS[t].short) + (t === cur ? '<br><span class="badge info">המסלול שלך</span>' : '') + '</th>';
+    }).join('') + '</tr>';
+    function row(label, fn, cls) { return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + label + '</td>' + ['1', '2', '3'].map(function (t) { return '<td class="n">' + fn(t) + '</td>'; }).join('') + '</tr>'; }
+    var P = C.num(s.basePrice);
+    var main = '<div class="table-wrap"><table class="tbl rep-tbl cmp-tbl"><thead>' + head + '</thead><tbody>' +
+      row('מחיר בסיס', function () { return M(P); }) +
+      row('תוספת', function (t) { return t === '1' ? '—' : M(T[t].base - P) + ' <span class="muted small">(' + esc(cmpSurcharge(t === '2' ? 'fixSurcharge' : 't3Surcharge')) + '%)</span>'; }) +
+      row('הצמדה צפויה', function (t) { return t === '1' ? (hasIdx ? M(T[1].adj) : '<span class="muted small">חסר מדד בסיס</span>') : '—'; }) +
+      row('<b>סה״כ לקבלן</b>', function (t) { return t === '1' && !hasIdx ? '—' : '<b>' + M(T[t].total) + '</b>' + (T[t].total === min && ids.length > 1 ? ' <span class="badge ok">הזול</span>' : ''); }, 'cmp-total') +
+      row('הפרש מול הזול', function (t) { return t === '1' && !hasIdx ? '—' : (T[t].total - min > 0.5 ? '+' + M(T[t].total - min) : '—'); }) +
+      row('עד המסירה', function (t) { return t === '1' && !hasIdx ? M(T[1].before) + ' <span class="muted small">+ הצמדה</span>' : M(T[t].before); }) +
+      row('במסירה', function (t) { return M(T[t].atDel); }) +
+      '</tbody></table></div>';
+    var scSel = hasIdx ? '<div class="field cmp-sc"><label for="cmp-sel">תרחיש מדד למסלול 1</label><select id="cmp-sel" data-cmp="sel">' + scs.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x === sel ? ' selected' : '') + '>' + esc(cmpScName(x)) + '</option>'; }).join('') + '</select></div>' : '';
+    var sur = '<div class="field"><label for="cmp-fix">תוספת קיבוע (מסלול 2)</label><div class="suffix-input"><input id="cmp-fix" type="number" step="0.1" min="0" max="100" inputmode="decimal" data-cmp="fix" value="' + esc(cmpSurcharge('fixSurcharge')) + '"><span>%</span></div></div>' +
+      '<div class="field"><label for="cmp-t3">תוספת מוקדם / במסירה (מסלול 3)</label><div class="suffix-input"><input id="cmp-t3" type="number" step="0.1" min="0" max="100" inputmode="decimal" data-cmp="t3" value="' + esc(cmpSurcharge('t3Surcharge')) + '"><span>%</span></div></div>';
+    var changed = cmpState.fix != null || cmpState.t3 != null;
+    var opts = '<section class="card no-print"><h2>הגדרות ההשוואה</h2>' +
+      '<p class="hint">כלי תכנון בלבד — לא משנה שום נתון. השינויים כאן לא נשמרים.</p>' +
+      '<div class="fields cmp-opts">' + scSel + sur + '</div>' +
+      (changed ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cmp-reset">חזרה לאחוזים מההגדרות</button>' : '') + '</section>';
+    // נקודת איזון
+    var be = '';
+    if (hasIdx) {
+      be = '<section class="card"><h2>נקודת איזון</h2><ul class="cmp-be">' + ['2', '3'].map(function (t) {
+        var b = cmpBreakEven(T[t].total), nm = '<b>' + esc(C.TRACKS[t].name) + '</b>';
+        if (b.below) return '<li>גם בלי שום עלייה נוספת במדד, מסלול 1 כבר יקר יותר מ' + nm + '.</li>';
+        if (b.above) return '<li>מסלול 1 זול יותר מ' + nm + ' גם בעליית מדד של 30% בשנה.</li>';
+        return '<li>מסלול 1 זול יותר מ' + nm + ' כל עוד המדד עולה פחות מ-<b class="num">' + pctTxt(b.rate) + '</b> בשנה מהיום' +
+          (b.cum != null ? ' — כלומר מדד מצטבר של פחות מ-<b class="num">' + pctTxt(b.cum) + '</b> מעל מדד הבסיס עד המסירה' : '') + '.</li>';
+      }).join('') + '</ul><p class="hint">החישוב מניח קצב שנתי קבוע מהמדד האחרון שפורסם ועד כל אבן דרך' + (cur === '1' ? ', ומתחשב בדרישות התשלום שכבר הוזנו' : '') + '. המדד המצטבר נמדד מול מדד הבסיס בחוזה, עד תאריך המסירה.</p></section>';
+    }
+    // לפי תרחישים
+    var byScen = '';
+    if (hasIdx) {
+      var f2 = T[2].total, f3 = T[3].total;
+      byScen = '<section class="card"><h2>לפי תרחישי מדד</h2><div class="table-wrap"><table class="tbl rep-tbl cmp-tbl"><thead><tr><th>תרחיש</th><th class="cmp-rate">קצב שנתי</th>' +
+        ['1', '2', '3'].map(function (t) { return '<th class="n">' + esc(C.TRACKS[t].short) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+        scs.map(function (sc) {
+          var t1 = cmpSum(cmpT1Rows(sc), 'total'), v = { 1: t1, 2: f2, 3: f3 }, mn = Math.min(t1, f2, f3);
+          return '<tr' + (sc === sel ? ' class="on"' : '') + '><td><b>' + esc(cmpScName(sc)) + '</b></td><td class="num cmp-rate">' + (sc.id === 'current' ? '0%' : esc(ratesLabel(sc))) + '</td>' +
+            ['1', '2', '3'].map(function (t) { return '<td class="n">' + M(v[t]) + (v[t] === mn ? ' <span class="badge ok">הזול</span>' : '') + '</td>'; }).join('') + '</tr>';
+        }).join('') + '</tbody></table></div><p class="hint">מסלולים 2 ו-3 לא תלויים במדד, ולכן זהים בכל התרחישים. התרחישים נערכים בלשונית "סימולציית מדד".</p></section>';
+    }
+    var note = hasIdx ? '' : '<p class="hint">כדי לחשב את מסלול 1 צריך מדד בסיס וחודש בסיס בהגדרות.</p>';
+    return opts + '<section class="card"><div class="row between"><h2>השוואה</h2>' + vatNote() + '</div>' + main + note +
+      '<p class="hint">מסלול 1 = ' + esc(C.TRACKS[1].name) + ' · מסלול 2 = ' + esc(C.TRACKS[2].name) + ' · מסלול 3 = ' + esc(C.TRACKS[3].name) + '. לוחות התשלומים וחלק ההצמדה (פטור ' + esc(s.exemptPct || C.DEFAULT_SETTINGS.exemptPct) + '%, צמוד ' + esc(s.linkedPct || C.DEFAULT_SETTINGS.linkedPct) + '%) לפי ההגדרות. "במסירה" = התשלום האחרון בלוח.</p></section>' + be + byScen;
+  }
+  function simTabsView() {
+    var tabs = '<div class="seg sim-tabs no-print" role="tablist" aria-label="סימולציות">' + [['sim', 'סימולציית מדד'], ['cmp', 'השוואת מסלולים']].map(function (x) {
+      return '<button type="button" role="tab" aria-selected="' + (simTab === x[0]) + '" data-action="sim-tab" data-tab="' + x[0] + '">' + x[1] + '</button>';
+    }).join('') + '</div>';
+    return tabs + (simTab === 'cmp' ? cmpView() : simView());
   }
   // עריכת תרחישים (חלון)
   function scenRowHtml(sc) {
@@ -4085,6 +4211,12 @@
       var sk = t.getAttribute('data-sim'), sv = t.type === 'checkbox' ? String(t.checked) : t.value, so = {}; so[sk] = sv;
       simSave(so); softRerender(); return;
     }
+    if (t.hasAttribute('data-cmp')) {
+      if (e.type !== 'change') return;
+      var ck2 = t.getAttribute('data-cmp');
+      if (ck2 !== 'sel') { var nv = C.num(t.value, NaN); if (!(nv >= 0 && nv <= 100)) { toast('אחוז בין 0 ל-100', ''); softRerender(); return; } }
+      cmpState[ck2] = t.value; softRerender(); return;
+    }
     if (t.hasAttribute('data-sim-date')) {
       if (e.type !== 'change' || !t.value) return;
       var dd = simOpts().dates; dd[t.getAttribute('data-sim-date')] = t.value;
@@ -4217,6 +4349,8 @@
         simSave({ simHidden: JSON.stringify(hid) }); softRerender(); return;
       }
       case 'sim-mode': simMatrixMode = btn.getAttribute('data-mode'); try { localStorage.setItem('hmp.simMatrix', simMatrixMode); } catch (e) {} softRerender(); return;
+      case 'sim-tab': simTab = btn.getAttribute('data-tab') === 'cmp' ? 'cmp' : 'sim'; try { localStorage.setItem('hmp.simTab', simTab); } catch (e) {} rerender(); return;
+      case 'cmp-reset': cmpState.fix = null; cmpState.t3 = null; softRerender(); return;
       case 'sim-edit': openScenEditor(); return;
       case 'sim-reset-dates': simSave({ simDates: '' }); softRerender(); return;
       case 'scen-add': {
