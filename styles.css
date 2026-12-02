@@ -654,3 +654,5 @@ html.nav-collapsed .foot-links span{display:none}
 .cmp-be{margin:0;padding-inline-start:20px;display:grid;gap:8px;line-height:1.6}
 @media print{.sim-tabs{display:none}}
 @media (max-width:600px){.cmp-tbl{font-size:13px}.cmp-tbl th,.cmp-tbl td{padding-inline:6px}.cmp-tbl .cmp-rate{display:none}.cmp-tbl .badge{font-size:11px;padding:1px 6px}}
+/* 0.9.19 — קצב שנתי מימין לשמאל */
+.rates{direction:rtl;unicode-bidi:isolate;white-space:nowrap;font-variant-numeric:tabular-nums}

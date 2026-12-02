@@ -10,10 +10,15 @@
   var FOLDER_MIME = 'application/vnd.google-apps.folder';
   var SHEET_MIME = 'application/vnd.google-apps.spreadsheet';
   var SCHEMA_VERSION = 1;
-  var APP_VERSION = '0.9.18';
+  var APP_VERSION = '0.9.19';
   var DEMO = !!window.HM_DEMO; // מצב הדגמה (index.html?demo=1) — נתונים לדוגמה בזיכרון
   // חידושים לכל גרסה (החדשה למעלה). מוצג פעם אחת למשתמש אחרי עדכון; מי שדילג רואה הכול מרוכז
   var WHATS_NEW = [
+    { v: '0.9.19', date: '2026-12', items: [
+      'סימולציות: "מדד מצטבר" — כמה המדד עלה מעל מדד הבסיס עד המסירה — בטבלאות התרחישים, לכל אבן דרך, ובשורה בהשוואת המסלולים.',
+      'הקצב השנתי מוצג עכשיו מימין לשמאל: שנה 1 בצד ימין.',
+      'בהשוואת מסלולים: תיבות "להתחשב בתשלומים ששולמו / בדרישות תשלום" (משותפות לסימולציה) וכפתור "עריכת תרחישים".'
+    ] },
     { v: '0.9.18', date: '2026-12', items: [
       'בתפריט: "סימולציית מדד" הפך ל"סימולציות", עם שתי לשוניות. סימולציית המדד נשארה כמו שהייתה.',
       'לשונית חדשה — השוואת מסלולים: כמה תשלמו בכל אחד משלושת המסלולים, כמה עד המסירה וכמה במסירה, לפי תרחישי מדד.',
@@ -3002,9 +3007,11 @@
           total = C.round2(b.row.base + adj);
         }
         tAdj += adj; tTot += total; cTot += total;
-        return { adj: C.round2(adj), total: C.round2(total), cum: C.round2(cTot), idx: idx };
+        // מדד מצטבר: עלייה מעל מדד הבסיס עד תאריך אבן הדרך (לפי התרחיש)
+        var kmc = C.knownMonthFor(b.date), ix = idx || (kmc && bi > 0 ? simIndexAt(kmc.y, kmc.m, sc, o, s) : null);
+        return { adj: C.round2(adj), total: C.round2(total), cum: C.round2(cTot), idx: idx, ci: ix && bi > 0 ? (ix / bi - 1) * 100 : null };
       });
-      return { sc: sc, st: st, adj: C.round2(tAdj), total: C.round2(tTot) };
+      return { sc: sc, st: st, adj: C.round2(tAdj), total: C.round2(tTot), ci: st.length ? st[st.length - 1].ci : null };
     });
     var paidNow = actual1 ? real.reduce(function (a, r) { return a + r.st.paid; }, 0) : 0;
     var todayAdj = actual1 ? real.reduce(function (a, r) { return a + r.st.adj + r.est; }, 0) : null;
@@ -3015,6 +3022,9 @@
     var vis = simVisible(sim);
     return sim.scen.filter(function (x) { return x.sc.id === sim.o.sel; })[0] || vis[0] || sim.scen[0];
   }
+  // תצוגה: שנה 1 מימין (קריאה מימין לשמאל)
+  function ratesHtml(sc) { return '<span class="rates" dir="rtl">' + esc(ratesLabel(sc)) + '</span>'; }
+  function cumTxt(v) { return v == null || !isFinite(v) ? '—' : '<span class="num">' + (v >= 0 ? '' : '−') + pctTxt(Math.abs(v)) + '</span>'; }
   function ratesLabel(sc) {
     var out = [];
     for (var k = 1; k <= SIM_YEARS; k++) if (sc['y' + k] !== '' && sc['y' + k] != null) out.push(C.num(sc['y' + k]) + '%');
@@ -3047,10 +3057,10 @@
     var mn = null, mx = null;
     vis.forEach(function (x) { if (!mn || x.adj < mn.adj) mn = x; if (!mx || x.adj > mx.adj) mx = x; });
     var maxAdj = Math.max.apply(null, vis.map(function (x) { return Math.abs(x.adj); }).concat([1]));
-    var cmp = '<div class="table-wrap"><table class="tbl rep-tbl sim-cmp"><thead><tr><th>תרחיש</th><th>קצב שנתי (שנה 1 ←)</th><th class="n">סך הצמדה</th><th class="n">סה״כ לקבלן</th>' + (sim.actual1 ? '<th class="n">נשאר לשלם</th>' : '') + (sim.todayAdj != null ? '<th class="n">מול "נכון להיום"</th>' : '') + '<th></th></tr></thead><tbody>' +
+    var cmp = '<div class="table-wrap"><table class="tbl rep-tbl sim-cmp"><thead><tr><th>תרחיש</th><th>קצב שנתי (שנה 1 מימין)</th><th class="n">מדד מצטבר</th><th class="n">סך הצמדה</th><th class="n">סה״כ לקבלן</th>' + (sim.actual1 ? '<th class="n">נשאר לשלם</th>' : '') + (sim.todayAdj != null ? '<th class="n">מול "נכון להיום"</th>' : '') + '<th></th></tr></thead><tbody>' +
       vis.map(function (x) {
         var tag = x === mn && vis.length > 1 ? '<span class="badge ok">הזול</span>' : (x === mx && vis.length > 1 ? '<span class="badge warn">היקר</span>' : '');
-        return '<tr' + (x === sel ? ' class="on"' : '') + '><td><b>' + esc(x.sc.name) + '</b></td><td class="num">' + esc(ratesLabel(x.sc)) + '</td>' +
+        return '<tr' + (x === sel ? ' class="on"' : '') + '><td><b>' + esc(x.sc.name) + '</b></td><td>' + ratesHtml(x.sc) + '</td><td class="n">' + cumTxt(x.ci) + '</td>' +
           '<td class="n">' + M(x.adj) + '</td><td class="n">' + M(x.total) + '</td>' +
           (sim.actual1 ? '<td class="n">' + M(x.total - sim.paidNow) + '</td>' : '') +
           (sim.todayAdj != null ? '<td class="n">' + (x.adj - sim.todayAdj >= 0 ? '+' : '') + M(x.adj - sim.todayAdj) + '</td>' : '') + '<td>' + tag + '</td></tr>';
@@ -3065,8 +3075,9 @@
     // מטריצה — אבני דרך × תרחישים
     var mode = simMatrixMode;
     var val = function (st) { return mode === 'total' ? st.total : (mode === 'cum' ? st.cum : st.adj); };
+    var cell = function (st) { return mode === 'ci' ? cumTxt(st.ci) : M(val(st)); };
     var matrix = '<section class="card"><div class="row between"><h2>לפי אבני דרך</h2>' +
-      '<div class="seg small-seg no-print" role="radiogroup" aria-label="מה להציג">' + [['adj', 'תוספת הצמדה'], ['total', 'סה״כ לתשלום'], ['cum', 'סה״כ מצטבר']].map(function (x) {
+      '<div class="seg small-seg no-print" role="radiogroup" aria-label="מה להציג">' + [['adj', 'תוספת הצמדה'], ['total', 'סה״כ לתשלום'], ['cum', 'סה״כ מצטבר'], ['ci', 'מדד מצטבר']].map(function (x) {
         return '<button type="button" role="radio" aria-checked="' + (mode === x[0]) + '" data-action="sim-mode" data-mode="' + x[0] + '">' + x[1] + '</button>';
       }).join('') + '</div></div>' +
       '<div class="table-wrap"><table class="tbl rep-tbl"><thead><tr><th>#</th><th>אבן דרך</th><th>תאריך</th><th class="n">%</th><th class="n">% מצטבר</th><th class="n">בסיס</th>' +
@@ -3074,22 +3085,22 @@
       sim.base.map(function (b, i) {
         return '<tr><td>' + (i + 1) + '</td><td>' + esc(b.name) + (b.mode !== 'sim' ? ' <span class="badge muted-b">' + SIM_MODE_LABEL[b.mode] + '</span>' : '') + '</td><td class="num nowrap">' + C.fmtDate(b.date) + '</td>' +
           '<td class="n">' + C.fmtPct(b.pct) + '</td><td class="n">' + C.fmtPct(b.cumPct) + '</td><td class="n">' + M(b.row.base) + '</td>' +
-          vis.map(function (x) { return '<td class="n">' + M(val(x.st[i])) + '</td>'; }).join('') + '</tr>';
+          vis.map(function (x) { return '<td class="n">' + cell(x.st[i]) + '</td>'; }).join('') + '</tr>';
       }).join('') + '</tbody><tfoot><tr><td></td><td>סה״כ</td><td></td><td class="n">' + C.fmtPct(sim.base.length ? sim.base[sim.base.length - 1].cumPct : 0) + '</td><td></td><td class="n">' + M(sim.base.reduce(function (a, b) { return a + b.row.base; }, 0)) + '</td>' +
-      vis.map(function (x) { return '<td class="n">' + (mode === 'cum' ? M(x.total) : M(mode === 'total' ? x.total : x.adj)) + '</td>'; }).join('') + '</tr></tfoot></table></div></section>';
+      vis.map(function (x) { return '<td class="n">' + (mode === 'ci' ? cumTxt(x.ci) : (mode === 'cum' ? M(x.total) : M(mode === 'total' ? x.total : x.adj))) + '</td>'; }).join('') + '</tr></tfoot></table></div></section>';
     // פירוט לתרחיש נבחר — עם תאריכים לעריכה
     var anyDate = Object.keys(o.dates).length > 0;
     var detail = '<section class="card"><div class="row between"><h2>פירוט לתרחיש</h2>' +
       '<div class="field no-print sim-sel"><label for="sim-sel" class="sr-only">תרחיש</label><select id="sim-sel" data-sim="simSel">' + sim.scen.map(function (x) { return '<option value="' + esc(x.sc.id) + '"' + (x === sel ? ' selected' : '') + '>' + esc(x.sc.name) + '</option>'; }).join('') + '</select></div></div>' +
       '<p class="hint no-print">אפשר לשנות כאן תאריכים — רק לצורך הסימולציה.' + (anyDate ? ' <button type="button" class="btn btn-ghost btn-sm" data-action="sim-reset-dates">איפוס לתאריכי ההגדרות</button>' : '') + '</p>' +
-      '<div class="table-wrap"><table class="tbl rep-tbl"><thead><tr><th>#</th><th>אבן דרך</th><th>סטטוס</th><th>תאריך</th><th class="n">%</th><th class="n">% מצטבר</th><th class="n">בסיס</th><th class="n">מדד משוער</th><th class="n">הצמדה</th><th class="n">סה״כ</th><th class="n">סה״כ מצטבר</th></tr></thead><tbody>' +
+      '<div class="table-wrap"><table class="tbl rep-tbl"><thead><tr><th>#</th><th>אבן דרך</th><th>סטטוס</th><th>תאריך</th><th class="n">%</th><th class="n">% מצטבר</th><th class="n">בסיס</th><th class="n">מדד משוער</th><th class="n">מדד מצטבר</th><th class="n">הצמדה</th><th class="n">סה״כ</th><th class="n">סה״כ מצטבר</th></tr></thead><tbody>' +
       sim.base.map(function (b, i) {
         var st = sel.st[i], changed = b.date !== b.planDate;
         return '<tr><td>' + (i + 1) + '</td><td>' + esc(b.name) + '</td><td><span class="badge ' + (b.mode === 'sim' ? 'info' : 'muted-b') + '">' + SIM_MODE_LABEL[b.mode] + '</span></td>' +
           '<td>' + (b.mode === 'sim' ? '<input type="date" class="sim-date' + (changed ? ' changed' : '') + '" data-sim-date="' + esc(b.id) + '" value="' + esc(b.date) + '" aria-label="תאריך ' + esc(b.name) + '"><span class="print-only num">' + C.fmtDate(b.date) + '</span>' : '<span class="num nowrap">' + C.fmtDate(b.date) + '</span>') + '</td>' +
           '<td class="n">' + C.fmtPct(b.pct) + '</td><td class="n">' + C.fmtPct(b.cumPct) + '</td><td class="n">' + M(b.row.base) + '</td>' +
-          '<td class="n num">' + (st.idx ? st.idx.toFixed(2) : '—') + '</td><td class="n">' + M(st.adj) + '</td><td class="n">' + M(st.total) + '</td><td class="n">' + M(st.cum) + '</td></tr>';
-      }).join('') + '</tbody><tfoot><tr><td></td><td>סה״כ</td><td></td><td></td><td></td><td></td><td class="n">' + M(sim.base.reduce(function (a, b) { return a + b.row.base; }, 0)) + '</td><td></td><td class="n">' + M(sel.adj) + '</td><td class="n">' + M(sel.total) + '</td><td></td></tr></tfoot></table></div>' +
+          '<td class="n num">' + (st.idx ? st.idx.toFixed(2) : '—') + '</td><td class="n">' + cumTxt(st.ci) + '</td><td class="n">' + M(st.adj) + '</td><td class="n">' + M(st.total) + '</td><td class="n">' + M(st.cum) + '</td></tr>';
+      }).join('') + '</tbody><tfoot><tr><td></td><td>סה״כ</td><td></td><td></td><td></td><td></td><td class="n">' + M(sim.base.reduce(function (a, b) { return a + b.row.base; }, 0)) + '</td><td></td><td class="n">' + cumTxt(sel.ci) + '</td><td class="n">' + M(sel.adj) + '</td><td class="n">' + M(sel.total) + '</td><td></td></tr></tfoot></table></div>' +
       '<p class="hint">מדד הבסיס בחוזה: ' + sim.bi + '. המדד הקובע לכל אבן דרך — המדד הידוע בתאריך שלה. שנת פרויקט = 12 חודשים מתאריך החתימה; כל חודש גדל לפי הקצב של השנה שהוא נמצא בה.</p></section>';
     return opts + cmpCard + matrix + detail;
   }
@@ -3107,9 +3118,12 @@
   // שורות מסלול 1 עם הצמדה (בפועל לפי דרישות אם זה המסלול בחוזה, ולשאר — לפי התרחיש)
   function cmpT1Rows(sc) {
     var s1 = clone(state.s); s1.track = '1';
-    var list = cmpStages(), actual = String(state.s.track) === '1';
+    var list = cmpStages(), actual = String(state.s.track) === '1', o = simOpts();
+    var real = actual ? ledger() : [];
     return C.schedule(s1, list).map(function (r, i) {
-      var sid = list[i].id, reqs = actual && sid ? reqsOf(sid) : [];
+      var sid = list[i].id, rr = real.filter(function (x) { return x.stageId === sid; })[0];
+      var use = actual && sid && ((o.paid && rr && rr.st.status === 'paid') || (o.reqs && reqsOf(sid).length));
+      var reqs = use ? reqsOf(sid) : [];
       var act = reqs.reduce(function (x, q) { return x + C.num(q.indexAdj); }, 0);
       var adj = cmpHasIndex() ? C.round2(act + estAdjFor(r, sc, s1, reqs)) : 0;
       return { name: r.name, date: r.date, base: r.base, adj: adj, total: C.round2(r.base + adj) };
@@ -3125,6 +3139,11 @@
     var total = cmpSum(rows, 'total'), last = rows.length ? rows[rows.length - 1].date : '';
     var atDel = C.round2(rows.filter(function (r) { return r.date && r.date >= last; }).reduce(function (a, r) { return a + r.total; }, 0));
     return { total: total, adj: cmpSum(rows, 'adj'), base: cmpSum(rows, 'base'), atDel: atDel, before: C.round2(total - atDel), last: last };
+  }
+  function cmpCum(sc) {
+    var last = C.schedule(state.s, cmpStages()).slice(-1)[0], bi = C.num(state.s.baseIndex);
+    if (!last || !last.date || !(bi > 0)) return null;
+    var e = estIndexAt(last.date, sc, state.s); return e && e.v ? (e.v / bi - 1) * 100 : null;
   }
   function flatScenario(r) { return { id: 'flat', name: 'קצב קבוע', y1: r, y2: '', y3: '', y4: '', y5: '' }; }
   // נקודת איזון: קצב עליית מדד שנתי קבוע (מהיום) שבו מסלול 1 עולה כמו המסלול שמולו
@@ -3166,6 +3185,7 @@
     var main = '<div class="table-wrap"><table class="tbl rep-tbl cmp-tbl"><thead>' + head + '</thead><tbody>' +
       row('מחיר בסיס', function () { return M(P); }) +
       row('תוספת', function (t) { return t === '1' ? '—' : M(T[t].base - P) + ' <span class="muted small">(' + esc(cmpSurcharge(t === '2' ? 'fixSurcharge' : 't3Surcharge')) + '%)</span>'; }) +
+      row('מדד מצטבר עד המסירה', function (t) { return t === '1' && hasIdx ? cumTxt(cmpCum(sel)) : '—'; }) +
       row('הצמדה צפויה', function (t) { return t === '1' ? (hasIdx ? M(T[1].adj) : '<span class="muted small">חסר מדד בסיס</span>') : '—'; }) +
       row('<b>סה״כ לקבלן</b>', function (t) { return t === '1' && !hasIdx ? '—' : '<b>' + M(T[t].total) + '</b>' + (T[t].total === min && ids.length > 1 ? ' <span class="badge ok">הזול</span>' : ''); }, 'cmp-total') +
       row('הפרש מול הזול', function (t) { return t === '1' && !hasIdx ? '—' : (T[t].total - min > 0.5 ? '+' + M(T[t].total - min) : '—'); }) +
@@ -3178,6 +3198,8 @@
     var changed = cmpState.fix != null || cmpState.t3 != null;
     var opts = '<section class="card no-print"><h2>הגדרות ההשוואה</h2>' +
       '<p class="hint">כלי תכנון בלבד — לא משנה שום נתון. השינויים כאן לא נשמרים.</p>' +
+      (cur === '1' ? '<div class="sim-opts"><label class="sim-check"><input type="checkbox" data-sim="simPaid"' + (simOpts().paid ? ' checked' : '') + '> להתחשב בתשלומים ששולמו</label>' +
+        '<label class="sim-check"><input type="checkbox" data-sim="simReqs"' + (simOpts().reqs ? ' checked' : '') + '> להתחשב בדרישות תשלום</label></div>' : '') +
       '<div class="fields cmp-opts">' + scSel + sur + '</div>' +
       (changed ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cmp-reset">חזרה לאחוזים מההגדרות</button>' : '') + '</section>';
     // נקודת איזון
@@ -3189,19 +3211,19 @@
         if (b.above) return '<li>מסלול 1 זול יותר מ' + nm + ' גם בעליית מדד של 30% בשנה.</li>';
         return '<li>מסלול 1 זול יותר מ' + nm + ' כל עוד המדד עולה פחות מ-<b class="num">' + pctTxt(b.rate) + '</b> בשנה מהיום' +
           (b.cum != null ? ' — כלומר מדד מצטבר של פחות מ-<b class="num">' + pctTxt(b.cum) + '</b> מעל מדד הבסיס עד המסירה' : '') + '.</li>';
-      }).join('') + '</ul><p class="hint">החישוב מניח קצב שנתי קבוע מהמדד האחרון שפורסם ועד כל אבן דרך' + (cur === '1' ? ', ומתחשב בדרישות התשלום שכבר הוזנו' : '') + '. המדד המצטבר נמדד מול מדד הבסיס בחוזה, עד תאריך המסירה.</p></section>';
+      }).join('') + '</ul><p class="hint">החישוב מניח קצב שנתי קבוע מהמדד האחרון שפורסם ועד כל אבן דרך' + (cur === '1' && (simOpts().paid || simOpts().reqs) ? ', ומתחשב ב' + [simOpts().paid ? 'תשלומים ששולמו' : '', simOpts().reqs ? 'דרישות התשלום שהוזנו' : ''].filter(Boolean).join(' וב') : '') + '. המדד המצטבר נמדד מול מדד הבסיס בחוזה, עד תאריך המסירה.</p></section>';
     }
     // לפי תרחישים
     var byScen = '';
     if (hasIdx) {
       var f2 = T[2].total, f3 = T[3].total;
-      byScen = '<section class="card"><h2>לפי תרחישי מדד</h2><div class="table-wrap"><table class="tbl rep-tbl cmp-tbl"><thead><tr><th>תרחיש</th><th class="cmp-rate">קצב שנתי</th>' +
+      byScen = '<section class="card"><div class="row between"><h2>לפי תרחישי מדד</h2><div class="row no-print"><button type="button" class="btn btn-secondary btn-sm" data-action="sim-edit">' + icon('edit', 16) + 'עריכת תרחישים</button></div></div><div class="table-wrap"><table class="tbl rep-tbl cmp-tbl"><thead><tr><th>תרחיש</th><th class="cmp-rate">קצב שנתי (שנה 1 מימין)</th><th class="n">מדד מצטבר</th>' +
         ['1', '2', '3'].map(function (t) { return '<th class="n">' + esc(C.TRACKS[t].short) + '</th>'; }).join('') + '</tr></thead><tbody>' +
         scs.map(function (sc) {
           var t1 = cmpSum(cmpT1Rows(sc), 'total'), v = { 1: t1, 2: f2, 3: f3 }, mn = Math.min(t1, f2, f3);
-          return '<tr' + (sc === sel ? ' class="on"' : '') + '><td><b>' + esc(cmpScName(sc)) + '</b></td><td class="num cmp-rate">' + (sc.id === 'current' ? '0%' : esc(ratesLabel(sc))) + '</td>' +
+          return '<tr' + (sc === sel ? ' class="on"' : '') + '><td><b>' + esc(cmpScName(sc)) + '</b></td><td class="cmp-rate">' + (sc.id === 'current' ? '<span class="num">0%</span>' : ratesHtml(sc)) + '</td><td class="n">' + cumTxt(cmpCum(sc)) + '</td>' +
             ['1', '2', '3'].map(function (t) { return '<td class="n">' + M(v[t]) + (v[t] === mn ? ' <span class="badge ok">הזול</span>' : '') + '</td>'; }).join('') + '</tr>';
-        }).join('') + '</tbody></table></div><p class="hint">מסלולים 2 ו-3 לא תלויים במדד, ולכן זהים בכל התרחישים. התרחישים נערכים בלשונית "סימולציית מדד".</p></section>';
+        }).join('') + '</tbody></table></div><p class="hint">מסלולים 2 ו-3 לא תלויים במדד, ולכן זהים בכל התרחישים. "מדד מצטבר" = כמה המדד עלה מעל מדד הבסיס בחוזה עד המסירה. שינוי בתרחישים מתעדכן גם בלשונית "סימולציית מדד".</p></section>';
     }
     var note = hasIdx ? '' : '<p class="hint">כדי לחשב את מסלול 1 צריך מדד בסיס וחודש בסיס בהגדרות.</p>';
     return opts + '<section class="card"><div class="row between"><h2>השוואה</h2>' + vatNote() + '</div>' + main + note +
